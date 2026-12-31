@@ -152,14 +152,14 @@ class ComboboxTestCase extends BackdropWebTestCase {
 
     $this->postExample(array('customer' => 'John Smith'));
     $this->assertText('could mean more than one entry', 'A shared name alone is ambiguous.');
-    $this->assertText('John Smith (C-1021, Doncaster, 35.00)', 'The message tells the two apart.');
+    $this->assertText('John Smith (C-1021)', 'The message tells the two apart.');
 
     $this->postExample(array('customer' => 'C-1022'));
     $this->assertText('customer = [22]', 'The account number picks one of the two.');
-    $this->assertFieldByName('customer', 'John Smith (C-1022, Wakefield, 0.00)', 'The box shows which of the two.');
+    $this->assertFieldByName('customer', 'John Smith (C-1022)', 'The box shows which of the two.');
 
     // What the box then holds is submitted again and means the same row.
-    $this->postExample(array('customer' => 'John Smith (C-1022, Wakefield, 0.00)'));
+    $this->postExample(array('customer' => 'John Smith (C-1022)'));
     $this->assertText('customer = [22]', 'The distinguishing text is accepted back.');
   }
 
@@ -182,6 +182,43 @@ class ComboboxTestCase extends BackdropWebTestCase {
       1 => 'Same (x) (1)',
       2 => 'Same (x) (2)',
     ), 'Identical rows are told apart by key.');
+
+    // Which columns tell three entries apart.
+    $cases = array(
+      'the first that differs in all' => array(
+        array('Wakefield', 'C-1', '5'),
+        array('Wakefield', 'C-2', '6'),
+        array('Leeds', 'C-3', '7'),
+        array('C-1', 'C-2', 'C-3'),
+      ),
+      'two together, skipping one that adds nothing' => array(
+        array('Leeds', 'UK', 'x'),
+        array('Leeds', 'UK', 'y'),
+        array('York', 'UK', 'x'),
+        array('Leeds, x', 'Leeds, y', 'York, x'),
+      ),
+      'a column with a blank is not enough alone' => array(
+        array('', 'C-1'),
+        array('A', 'C-2'),
+        array('B', 'C-3'),
+        array('C-1', 'C-2', 'C-3'),
+      ),
+    );
+    foreach ($cases as $message => $case) {
+      $expected = array_pop($case);
+      $options = array();
+      foreach ($case as $key => $cells) {
+        $options[$key] = array_merge(array('Smith'), $cells);
+        $expected[$key] = 'Smith (' . $expected[$key] . ')';
+      }
+      $rows = combobox_rows($options);
+      $this->assertEqual($rows['labels'], $expected, 'Told apart by: ' . $message);
+    }
+    $rows = combobox_rows(array(
+      1 => array('Smith', 'C-1', 'Leeds'),
+      2 => array('Smith', 'C-2', 'York'),
+    ), 'list', FALSE);
+    $this->assertEqual($rows['labels'][1], 'Smith (C-1, Leeds)', 'Every column is used when shortening is off.');
 
     $rows = combobox_rows(array('a' => array('Leeds', 'LS1')), 'combo');
     $searched = combobox_searched_cells($rows, array('#combobox_style' => 'combo'));
@@ -635,7 +672,10 @@ class ComboboxFieldTestCase extends BackdropWebTestCase {
     $node = $this->saveThing(array($box => 'a-2'));
     $this->assertEqual($this->stored($node, 'f_ref', 'target_id'), array($nodes['A-2']->nid), 'An entry is found by another column.');
     $this->backdropGet('node/' . $node->nid . '/edit');
-    $this->assertFieldByName($box, 'Smith (A-2, xA-2, 7)', 'Entries sharing a title are told apart by their columns.');
+    $this->assertFieldByName($box, 'Smith (A-2, xA-2)', 'Entries sharing a title are told apart by one column.');
+    $this->backdropPost($path, array('instance[widget][settings][shorten]' => FALSE), t('Save settings'));
+    $this->backdropGet('node/' . $node->nid . '/edit');
+    $this->assertFieldByName($box, 'Smith (A-2, xA-2, 7)', 'Without shortening, by all of them.');
 
     // The list that is fetched after something is saved in the dialog.
     $this->openUrl($url);

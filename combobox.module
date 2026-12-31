@@ -53,6 +53,8 @@ function combobox_element_info() {
     // Headings, widths and alignment for options that are rows of columns. Not
     // '#columns', which Field API sets on every field widget.
     '#combobox_columns' => array(),
+    // Entries sharing a label are told apart by as few columns as will do.
+    '#combobox_shorten' => TRUE,
     '#size' => 30,
     '#maxlength' => 255,
     '#value_callback' => 'combobox_value',
@@ -112,13 +114,16 @@ function combobox_library_info() {
  *   The element's #options.
  * @param string $style
  *   The element's #combobox_style.
+ * @param bool $shorten
+ *   The element's #combobox_shorten: whether to tell entries apart by only the
+ *   columns that are needed, rather than by all of them.
  *
  * @return array
  *   Keyed array with 'labels' (the text for the box), 'first' (the first
  *   column as given) and 'cells' (a list of the other columns), each keyed by
  *   option key.
  */
-function combobox_rows(array $options, $style = 'list') {
+function combobox_rows(array $options, $style = 'list', $shorten = TRUE) {
   $rows = array('labels' => array(), 'first' => array(), 'cells' => array());
   foreach ($options as $key => $option) {
     $columns = array_map('strval', array_values((array) $option));
@@ -130,11 +135,18 @@ function combobox_rows(array $options, $style = 'list') {
     return $rows;
   }
 
-  $counts = array_count_values($rows['labels']);
+  $groups = array();
   foreach ($rows['labels'] as $key => $label) {
-    $extra = array_filter($rows['cells'][$key], 'strlen');
-    if ($counts[$label] > 1 && $extra) {
-      $rows['labels'][$key] = $label . ' (' . implode(', ', $extra) . ')';
+    $groups[$label][$key] = $rows['cells'][$key];
+  }
+  foreach ($groups as $label => $cells) {
+    if (count($cells) > 1) {
+      foreach ($shorten ? combobox_distinct_cells($cells) : $cells as $key => $columns) {
+        $extra = array_filter($columns, 'strlen');
+        if ($extra) {
+          $rows['labels'][$key] = $label . ' (' . implode(', ', $extra) . ')';
+        }
+      }
     }
   }
   $counts = array_count_values($rows['labels']);
@@ -144,6 +156,45 @@ function combobox_rows(array $options, $style = 'list') {
     }
   }
   return $rows;
+}
+
+/**
+ * Keeps only the columns needed to tell some rows apart.
+ *
+ * That is the first column that differs in every row or, if there is none, the
+ * columns from the left that each separate a few more.
+ *
+ * @param array $cells
+ *   Lists of columns keyed by option key, for the rows sharing a label.
+ *
+ * @return array
+ *   The same lists with the other columns left out.
+ */
+function combobox_distinct_cells(array $cells) {
+  $width = max(array_map('count', $cells));
+  $kept = array_fill_keys(array_keys($cells), array());
+  $distinct = 1;
+  for ($i = 0; $i < $width; $i++) {
+    $column = array();
+    $wider = $kept;
+    foreach ($cells as $key => $columns) {
+      $column[$key] = isset($columns[$i]) ? $columns[$i] : '';
+      $wider[$key][] = $column[$key];
+    }
+    // A blank would leave its row with nothing to be told apart by.
+    if (!in_array('', $column, TRUE) && count(array_unique($column)) == count($cells)) {
+      return array_map(function ($text) {
+        return array($text);
+      }, $column);
+    }
+    $count = count(array_unique(array_map('serialize', $wider)));
+    if ($count > $distinct) {
+      $kept = $wider;
+      $distinct = $count;
+    }
+  }
+  // Rows that are the same in every column gain nothing from being shortened.
+  return $distinct == count($cells) ? $kept : $cells;
 }
 
 /**
@@ -253,7 +304,7 @@ function combobox_value(array $element, $input = FALSE, array &$form_state = arr
   if ($typed === '') {
     return '';
   }
-  $rows = combobox_rows($element['#options'], $element['#combobox_style']);
+  $rows = combobox_rows($element['#options'], $element['#combobox_style'], $element['#combobox_shorten']);
   $match = combobox_match($rows['labels'], $typed, combobox_searched_cells($rows, $element));
   if ($match['status'] != 'match') {
     return $typed;
@@ -326,7 +377,7 @@ function combobox_column_settings(array $columns) {
  *   The processed element.
  */
 function combobox_process(array $element, array &$form_state) {
-  $rows = combobox_rows($element['#options'], $element['#combobox_style']);
+  $rows = combobox_rows($element['#options'], $element['#combobox_style'], $element['#combobox_shorten']);
   $typed = combobox_typed($element, $form_state);
   if ($typed !== NULL) {
     $match = array('status' => 'none');
@@ -558,6 +609,7 @@ function combobox_field_widget_info() {
         'allow_new' => 0,
         // Entity reference fields only: fields shown as further columns.
         'columns' => array(),
+        'shorten' => 1,
         // References only: buttons beside the box.
         'add_button' => 1,
         'edit_button' => 1,
@@ -608,6 +660,14 @@ function combobox_field_widget_settings_form($field, $instance) {
       '#options' => array_map('check_plain', $choices),
       '#default_value' => array_intersect($settings['columns'], array_keys($choices)),
       '#element_validate' => array('combobox_field_columns_validate'),
+    );
+  }
+  if ($field['type'] == 'entityreference') {
+    $form['combobox']['shorten'] = array(
+      '#type' => 'checkbox',
+      '#title' => t('Shorten the text shown for entries with the same name'),
+      '#description' => t('Once one is chosen, the box shows only the columns needed to tell it apart: "John Smith (C-1022)" instead of "John Smith (C-1022, Wakefield, 0.00)". The list still shows every column.'),
+      '#default_value' => $settings['shorten'],
     );
   }
   if (combobox_field_target($field)) {
@@ -706,8 +766,8 @@ function combobox_field_widget_form(&$form, &$form_state, $field, $instance, $la
  *   The entity being edited, or NULL when setting a default value.
  *
  * @return array
- *   Keyed array with '#options', '#combobox_columns', '#combobox_style' and
- *   '#combobox_links'.
+ *   Keyed array with '#options', '#combobox_columns', '#combobox_shorten',
+ *   '#combobox_style' and '#combobox_links'.
  */
 function combobox_field_list(array $field, array $instance, $entity_type, $entity) {
   $options = combobox_field_options($field, $instance, $entity_type, $entity);
@@ -738,6 +798,7 @@ function combobox_field_list(array $field, array $instance, $entity_type, $entit
   return array(
     '#options' => $options,
     '#combobox_columns' => $headings,
+    '#combobox_shorten' => !empty($instance['widget']['settings']['shorten']),
     '#combobox_style' => $allow_new ? 'combo' : 'list',
     '#combobox_links' => $links,
   );

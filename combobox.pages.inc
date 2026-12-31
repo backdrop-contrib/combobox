@@ -90,7 +90,7 @@ function combobox_options_page() {
   }
 
   $list = combobox_field_list($field, $instance, $entity_type, $entity);
-  $rows = combobox_rows($list['#options'], $list['#combobox_style']);
+  $rows = combobox_rows($list['#options'], $list['#combobox_style'], $list['#combobox_shorten']);
   return array(
     'options' => combobox_option_tags($rows, $list['#combobox_links']),
     'columns' => array_filter($rows['cells']) ? json_encode(combobox_column_settings($list['#combobox_columns'])) : NULL,

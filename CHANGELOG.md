@@ -20,7 +20,8 @@
 - A long list can be resized by dragging its corner.
 - Several columns: an option can be a row, with optional headings, widths and
   alignment (`#combobox_columns`). List style searches every column.
-- Entries sharing a label are told apart by their other columns or their key.
+- Entries sharing a label are told apart by the columns needed, or their key. An
+  option (`#combobox_shorten`) shows every column instead.
 - Cascading boxes through `#ajax`: the event defaults to `change`, the box
   stays enabled and does not move during the request, and focus returns to a
   replaced box.

@@ -45,6 +45,7 @@ The settings are on the field's edit page, under **Combobox Settings**.
 | Size of the box | Its width in characters. |
 | Allow new terms | Term reference only. A name not in the list is added to the vocabulary when the content is saved. Anyone who can edit the field can add terms, as with core's autocomplete. |
 | Extra columns | Entity reference only. Fields to show beside each entry. |
+| Shorten the text shown for entries with the same name | Entity reference only. On by default. See "Entries with the same name". |
 | Show an Add button | References to content or terms. Opens the add form in a dialog. |
 | Show an Edit button | The same, for the entry that is chosen. |
 
@@ -79,8 +80,27 @@ Typing any of them finds the entry. Here, part of an account number:
   not see. Cells are blank for an entry or field the person may not view.
 - Several values are joined with commas, and long text is cut at 60 characters.
   Images and long text fields are not offered.
-- Entries with the same title are told apart by their columns, in the order
-  listed.
+
+### Entries with the same name
+
+When two entries share a name, the box adds something in brackets to show which
+one was chosen. With **Shorten the text shown for entries with the same name**
+ticked, that is only the columns needed to tell them apart. Take this list:
+
+| Name | Account | Town | Balance |
+|---|---|---|---|
+| Greenwood Lettings | B-1014 | Sheffield | 1,450.50 |
+| John Smith | C-1021 | Doncaster | 35.00 |
+| John Smith | C-1022 | Wakefield | 0.00 |
+
+| Chosen | Shortened | Not shortened |
+|---|---|---|
+| Greenwood Lettings | Greenwood Lettings | Greenwood Lettings |
+| The second John Smith | John Smith (C-1022) | John Smith (C-1022, Wakefield, 0.00) |
+
+The first column that differs for all of them is used. If no single column will
+do, it takes as few as it can, starting from the left. The list always shows every
+column, and all of them can be searched.
 
 ### Add and Edit buttons
 
@@ -122,6 +142,7 @@ $form['town'] = array(
 |---|---|---|
 | `#options` | `array()` | Labels keyed by value, as for a select. One level only (no option groups). An option can also be a row of columns: see "Several columns". |
 | `#combobox_columns` | `array()` | Headings, widths and alignment for options that are rows. |
+| `#combobox_shorten` | `TRUE` | Tell options with the same label apart by only the columns needed. `FALSE` uses all of them. |
 | `#combobox_style` | `'list'` | `'list'`: the value must be one of the options. `'combo'`: text matching no option is accepted as a new value. |
 | `#default_value` | | `list` style: an option key. `combo` style: the text. |
 | `#select_on_entry` | `TRUE` for list, `FALSE` for combo | Whether clicking into the box selects its text, so that typing replaces it. Browsers always select it on Tab. |
@@ -174,9 +195,9 @@ $form['customer'] = array(
 
 ### Entries with the same label
 
-In list style, entries sharing a label are told apart in the box by their other
-columns, "John Smith (C-1022, 0.00)", or by their key if there are none or they
-are the same too. In combo style the value is the text itself, so labels should
+In list style, entries sharing a label are told apart in the box by another
+column, "John Smith (C-1022)", or by their key if there are none or they are the
+same too. Set `#combobox_shorten` to `FALSE` to show every column instead. In combo style the value is the text itself, so labels should
 be unique.
 
 ## How typed text is matched
