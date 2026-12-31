@@ -27,6 +27,10 @@
   color: ButtonText;
   cursor: pointer;
 }
+/* Nothing to open in a box that can only be read. */
+.combobox-input[readonly] ~ .combobox-toggle {
+  display: none;
+}
 .combobox-toggle::before {
   content: "";
   display: block;
@@ -63,6 +67,21 @@
   border: 1px solid GrayText;
   border-radius: 6px;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+}
+/* Where there is no room below. The grip goes to the top corner. */
+.combobox-popup.is-above {
+  top: auto;
+  bottom: 100%;
+  margin-top: 0;
+  margin-bottom: 3px;
+}
+.combobox-popup.is-above .combobox-grip {
+  order: -1;
+  cursor: nesw-resize;
+}
+.combobox-popup.is-above .combobox-grip::before {
+  margin-top: 5px;
+  border-width: 2px 2px 0 0;
 }
 .combobox-listbox {
   flex: 1 1 auto;
@@ -182,10 +201,14 @@
 .combobox-listbox [role="option"] {
   margin: 0;
   padding: 0.35em 0.8em;
-  overflow: hidden;
-  text-overflow: ellipsis;
   cursor: default;
   white-space: nowrap;
+}
+/* Not on rows of columns, whose cells do this themselves: a grid row that hides
+   its overflow may be squeezed to nothing in a list that scrolls. */
+.combobox-listbox:not(.combobox-columns) > [role="option"] {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .combobox-listbox [role="option"].is-active {
   background: Highlight;

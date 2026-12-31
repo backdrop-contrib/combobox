@@ -313,6 +313,10 @@
     this.items = [];
     this.active = -1;
     this.resized = false;
+    // The greatest height the list has been dragged to, and which side of the
+    // box it is on: see place().
+    this.maxHeight = '';
+    this.above = false;
     // The entries whose text has been shortened: see fitText().
     this.shortened = [];
     this.shortenLength = parseInt(input.getAttribute('data-combobox-shorten'), 10) || 0;
@@ -407,7 +411,7 @@
     }
 
     function onToggleClick() {
-      if (input.disabled || input.readOnly) {
+      if (box.isLocked()) {
         return;
       }
       if (document.activeElement !== input) {
@@ -422,7 +426,8 @@
     }
 
     // Dragging the grip resizes the popup. Height is a maximum, so a list
-    // narrowed by typing still shrinks to fit.
+    // narrowed by typing still shrinks to fit. Above the box the grip is at the
+    // top, so dragging up is what makes it taller.
     function onGripDown(event) {
       const startX = event.clientX;
       const startY = event.clientY;
@@ -432,7 +437,9 @@
 
       function onGripMove(moveEvent) {
         box.popup.style.width = Math.max(input.offsetWidth, startWidth + moveEvent.clientX - startX) + 'px';
-        box.popup.style.maxHeight = Math.max(80, startHeight + moveEvent.clientY - startY) + 'px';
+        const taller = box.above ? startY - moveEvent.clientY : moveEvent.clientY - startY;
+        box.maxHeight = Math.max(80, startHeight + taller) + 'px';
+        box.popup.style.maxHeight = box.maxHeight;
         box.fitText(fullWidth);
       }
 
@@ -619,6 +626,11 @@
     open: function open(shown, active) {
       const box = this;
       const listbox = this.listbox;
+      const wasOpen = !this.popup.hidden;
+
+      if (this.isLocked()) {
+        return;
+      }
 
       function firstCell(optionIndex) {
         return box.columns ? box.rows[optionIndex][0] : box.options[optionIndex];
@@ -671,7 +683,7 @@
       if (this.resized) {
         this.fitText(this.fullWidth());
       }
-      this.keepOnScreen();
+      this.place(wasOpen);
       this.input.setAttribute('aria-expanded', shown.length ? 'true' : 'false');
       this.highlight(shown.length ? active : -1);
     },
@@ -796,14 +808,77 @@
     },
 
     /**
-     * Moves the popup left where it would run off the side of the page.
+     * Returns whether the box can't be changed at the moment.
+     *
+     * @return {boolean}
+     *   True if it is disabled or read-only.
      */
-    keepOnScreen: function keepOnScreen() {
-      this.popup.style.left = '';
-      const place = this.popup.getBoundingClientRect();
-      const over = place.right - document.documentElement.clientWidth;
+    isLocked: function isLocked() {
+      return this.input.disabled || this.input.readOnly;
+    },
+
+    /**
+     * Returns the part of the window where the list would be visible.
+     *
+     * Less than the whole window inside anything that scrolls or cuts off what
+     * does not fit, such as a dialog.
+     *
+     * @return {object}
+     *   The 'top', 'right', 'bottom' and 'left' edges, in pixels.
+     */
+    visibleArea: function visibleArea() {
+      const page = document.documentElement;
+      const area = {top: 0, right: page.clientWidth, bottom: page.clientHeight, left: 0};
+      let element = this.popup.parentElement;
+      while (element && element !== document.body && element !== page) {
+        const style = window.getComputedStyle(element);
+        const edges = element.getBoundingClientRect();
+        if (style.overflowY !== 'visible') {
+          area.top = Math.max(area.top, edges.top);
+          area.bottom = Math.min(area.bottom, edges.bottom);
+        }
+        if (style.overflowX !== 'visible') {
+          area.left = Math.max(area.left, edges.left);
+          area.right = Math.min(area.right, edges.right);
+        }
+        element = element.parentElement;
+      }
+      return area;
+    },
+
+    /**
+     * Puts the popup where all of it can be seen.
+     *
+     * Below the box, or above where there is more room for it there; no taller
+     * than that room; and moved left where it would run off the side.
+     *
+     * @param {boolean} wasOpen
+     *   Whether the list was open already. If it was above the box it stays
+     *   there, rather than jumping about as typing shortens it.
+     */
+    place: function place(wasOpen) {
+      const popup = this.popup;
+      // Clear of the edge, and of the gap between the box and the list.
+      const gap = 6;
+      popup.style.left = '';
+      popup.style.maxHeight = this.maxHeight;
+
+      const area = this.visibleArea();
+      const box = this.input.getBoundingClientRect();
+      const below = area.bottom - box.bottom - gap;
+      const above = box.top - area.top - gap;
+      const height = popup.offsetHeight;
+      this.above = (wasOpen && this.above) || (height > below && above > below);
+      popup.classList.toggle('is-above', this.above);
+      const room = this.above ? above : below;
+      if (height > room) {
+        popup.style.maxHeight = Math.max(80, room) + 'px';
+      }
+
+      const edges = popup.getBoundingClientRect();
+      const over = edges.right - area.right;
       if (over > 0) {
-        this.popup.style.left = -Math.min(over, Math.max(place.left, 0)) + 'px';
+        popup.style.left = -Math.min(over, Math.max(edges.left - area.left, 0)) + 'px';
       }
     },
 
@@ -863,7 +938,7 @@
      */
     complete: function complete() {
       const typed = this.input.value.trim();
-      if (typed === '') {
+      if (typed === '' || this.isLocked()) {
         return;
       }
       const match = Backdrop.combobox.uniqueOption(this.options, typed, this.searched);

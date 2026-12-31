@@ -17,6 +17,9 @@
   prompt when empty. `#select_on_entry` selects the text when clicked into.
 - Drop-down arrow button: opens the whole list on the current entry (mouse),
   not a Tab stop.
+- The list opens above the box where there is more room there, and never runs past
+  the window or dialog it is in.
+- A read-only or disabled box can't be opened or changed.
 - A long list can be resized by dragging its corner.
 - Several columns: an option can be a row, with optional headings, widths and
   alignment (`#combobox_columns`). List style searches every column.
