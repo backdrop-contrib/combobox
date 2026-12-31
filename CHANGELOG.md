@@ -22,6 +22,8 @@
   alignment (`#combobox_columns`). List style searches every column.
 - Entries sharing a label are told apart by the columns needed, or their key. An
   option (`#combobox_shorten`) shows every column instead.
+- Long entries that start alike are shortened in the list, and shown in full when
+  it is dragged wide enough. The length is a setting (`#combobox_shorten_length`).
 - Cascading boxes through `#ajax`: the event defaults to `change`, the box
   stays enabled and does not move during the request, and focus returns to a
   replaced box.

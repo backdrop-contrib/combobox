@@ -30,6 +30,8 @@ JavaScript turned off.
 - Typing narrows the list and highlights the first match.
 - Several columns, with headings, if you want them: show an account number and
   town beside each customer, and find the customer by typing any of them.
+- Long entries that start alike are shortened in the list, so you can see how
+  they differ. You choose the length, or turn it off.
 - The drop-down list can be resized: drag the grip in its bottom corner.
 - Down / Up move the highlight; Alt+Down or F4 opens and closes the list;
   Escape closes it; Enter or Tab takes the highlighted entry.

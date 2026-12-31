@@ -43,6 +43,7 @@ The settings are on the field's edit page, under **Combobox Settings**.
 | Setting | Meaning |
 |---|---|
 | Size of the box | Its width in characters. |
+| Shorten entries that start alike when longer than | A number of characters, 40 to begin with. 0 always shows entries in full. See "Long entries that start alike". |
 | Allow new terms | Term reference only. A name not in the list is added to the vocabulary when the content is saved. Anyone who can edit the field can add terms, as with core's autocomplete. |
 | Extra columns | Entity reference only. Fields to show beside each entry. |
 | Shorten the text shown for entries with the same name | Entity reference only. On by default. See "Entries with the same name". |
@@ -102,6 +103,27 @@ The first column that differs for all of them is used. If no single column will
 do, it takes as few as it can, starting from the left. The list always shows every
 column, and all of them can be searched.
 
+### Long entries that start alike
+
+In a narrow list, long entries that begin with the same words are hard to tell
+apart. The words they share are left out:
+
+| In full | In the list |
+|---|---|
+| Minutes of the annual general meeting held in the village hall on 14 March 2024 | Minutes of… on 14 March 2024 |
+| Minutes of the annual general meeting held in the village hall on 12 March 2025 | Minutes of… on 12 March 2025 |
+
+![A list of documents, with the three sets of minutes shortened](images/combobox-long.png)
+
+- Only words that **every** entry starting that way shares are left out, so what
+  makes them different always shows. Entries that would end up looking the same are
+  left in full.
+- Drag the list wide enough and they are shown in full. Pointing at one also shows
+  its full text, and screen readers always read it in full.
+- Type an entry as it is written in full. Once chosen, the box holds the full text.
+- **Shorten entries that start alike when longer than** sets how long one of them
+  has to be. A higher number shortens fewer, and 0 turns it off.
+
 ### Add and Edit buttons
 
 ![A customer chosen in a combobox, followed by a plus button and a pencil button](images/combobox-buttons.png)
@@ -143,6 +165,7 @@ $form['town'] = array(
 | `#options` | `array()` | Labels keyed by value, as for a select. One level only (no option groups). An option can also be a row of columns: see "Several columns". |
 | `#combobox_columns` | `array()` | Headings, widths and alignment for options that are rows. |
 | `#combobox_shorten` | `TRUE` | Tell options with the same label apart by only the columns needed. `FALSE` uses all of them. |
+| `#combobox_shorten_length` | `40` | Shorten entries that start alike, in the list only, where one is longer than this many characters. `0` never does. |
 | `#combobox_style` | `'list'` | `'list'`: the value must be one of the options. `'combo'`: text matching no option is accepted as a new value. |
 | `#default_value` | | `list` style: an option key. `combo` style: the text. |
 | `#select_on_entry` | `TRUE` for list, `FALSE` for combo | Whether clicking into the box selects its text, so that typing replaces it. Browsers always select it on Tab. |

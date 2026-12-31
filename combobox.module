@@ -55,6 +55,9 @@ function combobox_element_info() {
     '#combobox_columns' => array(),
     // Entries sharing a label are told apart by as few columns as will do.
     '#combobox_shorten' => TRUE,
+    // Entries that start alike are shortened in the list where one is longer
+    // than this many characters. 0 always shows them in full.
+    '#combobox_shorten_length' => 40,
     '#size' => 30,
     '#maxlength' => 255,
     '#value_callback' => 'combobox_value',
@@ -543,6 +546,10 @@ function theme_combobox(array $variables) {
     $element['#attributes']['data-combobox-select'] = '1';
   }
 
+  if ((int) $element['#combobox_shorten_length'] > 0) {
+    $element['#attributes']['data-combobox-shorten'] = (int) $element['#combobox_shorten_length'];
+  }
+
   $rows = $element['#combobox_rows'];
   if (array_filter($rows['cells'])) {
     $element['#attributes']['data-combobox-columns'] = json_encode(combobox_column_settings($element['#combobox_columns']));
@@ -605,6 +612,7 @@ function combobox_field_widget_info() {
       ),
       'settings' => array(
         'size' => 30,
+        'shorten_length' => 40,
         // Term reference fields only.
         'allow_new' => 0,
         // Entity reference fields only: fields shown as further columns.
@@ -641,6 +649,15 @@ function combobox_field_widget_settings_form($field, $instance) {
     '#default_value' => $settings['size'],
     '#min' => 1,
     '#max' => 255,
+    '#required' => TRUE,
+  );
+  $form['combobox']['shorten_length'] = array(
+    '#type' => 'number',
+    '#title' => t('Shorten entries that start alike when longer than'),
+    '#field_suffix' => t('characters'),
+    '#description' => t('In the list, the words such entries share are left out: "Minutes of… in Leeds" and "Minutes of… in York". Dragging the list wider shows them in full. Enter 0 to always show them in full.'),
+    '#default_value' => $settings['shorten_length'],
+    '#min' => 0,
     '#required' => TRUE,
   );
   if ($field['type'] == 'taxonomy_term_reference') {
@@ -767,7 +784,7 @@ function combobox_field_widget_form(&$form, &$form_state, $field, $instance, $la
  *
  * @return array
  *   Keyed array with '#options', '#combobox_columns', '#combobox_shorten',
- *   '#combobox_style' and '#combobox_links'.
+ *   '#combobox_shorten_length', '#combobox_style' and '#combobox_links'.
  */
 function combobox_field_list(array $field, array $instance, $entity_type, $entity) {
   $options = combobox_field_options($field, $instance, $entity_type, $entity);
@@ -799,6 +816,7 @@ function combobox_field_list(array $field, array $instance, $entity_type, $entit
     '#options' => $options,
     '#combobox_columns' => $headings,
     '#combobox_shorten' => !empty($instance['widget']['settings']['shorten']),
+    '#combobox_shorten_length' => $instance['widget']['settings']['shorten_length'],
     '#combobox_style' => $allow_new ? 'combo' : 'list',
     '#combobox_links' => $links,
   );

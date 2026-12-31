@@ -182,6 +182,8 @@
 .combobox-listbox [role="option"] {
   margin: 0;
   padding: 0.35em 0.8em;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: default;
   white-space: nowrap;
 }

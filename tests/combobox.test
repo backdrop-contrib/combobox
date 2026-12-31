@@ -677,6 +677,12 @@ class ComboboxFieldTestCase extends BackdropWebTestCase {
     $this->backdropGet('node/' . $node->nid . '/edit');
     $this->assertFieldByName($box, 'Smith (A-2, xA-2, 7)', 'Without shortening, by all of them.');
 
+    // Long entries that start alike.
+    $this->assertEqual($this->attribute($input, 'data-combobox-shorten'), '40', 'Long entries are shortened from 40 characters by default.');
+    $this->backdropPost($path, array('instance[widget][settings][shorten_length]' => 0), t('Save settings'));
+    $this->backdropGet('node/' . $node->nid . '/edit');
+    $this->assertFieldByXPath($input . '[not(@data-combobox-shorten)]', NULL, 'With 0 they are not.');
+
     // The list that is fetched after something is saved in the dialog.
     $this->openUrl($url);
     $list = json_decode($this->backdropGetContent(), TRUE);

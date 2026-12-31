@@ -150,6 +150,87 @@
   }
 
   /**
+   * Shortens long entries that start alike, so that their differences show.
+   *
+   * "Minutes of the annual general meeting held in Leeds" and "... in York"
+   * become "Minutes of… in Leeds" and "Minutes of… in York". Only words shared
+   * by every entry starting that way are left out, so nothing that tells two
+   * entries apart is lost.
+   *
+   * @param {string[]} texts
+   *   The entries listed.
+   * @param {number} longLength
+   *   Entries are only shortened where one is longer than this.
+   *
+   * @return {string[]}
+   *   What to show for each, in the same order.
+   */
+  Backdrop.combobox.shortenStarts = function shortenStarts(texts, longLength) {
+    // Entries with this much in common belong together.
+    const alikeLength = 24;
+    // About how much of the shared start to keep.
+    const keptLength = 12;
+    // Leaving out less than this would save nothing.
+    const savedLength = 12;
+    const result = texts.slice();
+    const groups = new Map();
+    const owners = new Map();
+
+    function addToGroup(text, i) {
+      const start = text.slice(0, alikeLength);
+      if (text.length < alikeLength) {
+        return;
+      }
+      if (!groups.has(start)) {
+        groups.set(start, []);
+      }
+      groups.get(start).push(i);
+    }
+
+    function isLong(i) {
+      return texts[i].length > longLength;
+    }
+
+    function shortenGroup(group) {
+      if (group.length < 2 || !group.some(isLong)) {
+        return;
+      }
+      const first = texts[group[0]];
+      let shared = first.length;
+      group.forEach(function compare(i) {
+        let same = 0;
+        while (same < shared && texts[i][same] === first[same]) {
+          same++;
+        }
+        shared = same;
+      });
+      // Start from a whole word, and keep the word before it for its sense.
+      const wordStart = first.lastIndexOf(' ', shared - 1) + 1;
+      const from = first.lastIndexOf(' ', wordStart - 2) + 1;
+      const to = first.lastIndexOf(' ', keptLength);
+      if (to > 0 && from - to >= savedLength) {
+        group.forEach(function shorten(i) {
+          result[i] = texts[i].slice(0, to) + '… ' + texts[i].slice(from);
+        });
+      }
+    }
+
+    function noteOwner(text, i) {
+      owners.set(text, (owners.get(text) || new Set()).add(texts[i]));
+    }
+
+    function restoreIfShared(text, i) {
+      return owners.get(text).size > 1 ? texts[i] : text;
+    }
+
+    texts.forEach(addToGroup);
+    groups.forEach(shortenGroup);
+    // Two groups can come out the same. Those entries stay as they were.
+    result.forEach(noteOwner);
+    return result.map(restoreIfShared);
+  };
+
+  /**
    * Returns an option element's columns: the first, then any others.
    *
    * @param {HTMLOptionElement} option
@@ -232,6 +313,9 @@
     this.items = [];
     this.active = -1;
     this.resized = false;
+    // The entries whose text has been shortened: see fitText().
+    this.shortened = [];
+    this.shortenLength = parseInt(input.getAttribute('data-combobox-shorten'), 10) || 0;
     // The value last announced with a 'change' event.
     this.announced = input.value;
 
@@ -344,10 +428,12 @@
       const startY = event.clientY;
       const startWidth = box.popup.offsetWidth;
       const startHeight = box.popup.offsetHeight;
+      const fullWidth = box.fullWidth();
 
       function onGripMove(moveEvent) {
         box.popup.style.width = Math.max(input.offsetWidth, startWidth + moveEvent.clientX - startX) + 'px';
         box.popup.style.maxHeight = Math.max(80, startHeight + moveEvent.clientY - startY) + 'px';
+        box.fitText(fullWidth);
       }
 
       function onGripUp() {
@@ -534,17 +620,36 @@
       const box = this;
       const listbox = this.listbox;
 
+      function firstCell(optionIndex) {
+        return box.columns ? box.rows[optionIndex][0] : box.options[optionIndex];
+      }
+
+      const texts = shown.map(firstCell);
+      const shortened = this.shortenLength ? Backdrop.combobox.shortenStarts(texts, this.shortenLength) : texts;
+
       function addItem(optionIndex, i) {
         const item = document.createElement('li');
         item.id = listbox.id + '-' + i;
         item.setAttribute('role', 'option');
         item.setAttribute('data-index', i);
         if (box.columns) {
-          box.addCells(item, box.rows[optionIndex]);
+          box.addCells(item, [shortened[i]].concat(box.rows[optionIndex].slice(1)));
           item.setAttribute('aria-label', box.rows[optionIndex].filter(Boolean).join(', '));
         }
         else {
-          item.textContent = box.options[optionIndex];
+          item.textContent = shortened[i];
+        }
+        if (shortened[i] !== texts[i]) {
+          // The whole text, for the mouse and for screen readers.
+          item.title = texts[i];
+          if (!box.columns) {
+            item.setAttribute('aria-label', texts[i]);
+          }
+          box.shortened.push({
+            element: box.columns ? item.firstChild : item,
+            full: texts[i],
+            short: shortened[i]
+          });
         }
         listbox.appendChild(item);
         box.items.push(item);
@@ -552,6 +657,7 @@
 
       this.shown = shown;
       this.items = [];
+      this.shortened = [];
       listbox.innerHTML = '';
       if (this.columns) {
         this.addHeadings();
@@ -559,11 +665,71 @@
       shown.forEach(addItem);
       this.listbox.hidden = !shown.length;
       this.popup.hidden = !shown.length;
-      // No grip on a list that already fits, unless it has been resized.
-      this.grip.hidden = !this.resized && listbox.scrollHeight <= listbox.clientHeight;
+      // No grip on a list that already fits, unless it has been resized or can
+      // be widened to show shortened entries in full.
+      this.grip.hidden = !this.resized && !this.shortened.length && listbox.scrollHeight <= listbox.clientHeight;
+      if (this.resized) {
+        this.fitText(this.fullWidth());
+      }
       this.keepOnScreen();
       this.input.setAttribute('aria-expanded', shown.length ? 'true' : 'false');
       this.highlight(shown.length ? active : -1);
+    },
+
+    /**
+     * Returns how wide the open list must be to show every entry in full.
+     *
+     * @return {number}
+     *   The width in pixels, or Infinity where a column's own width is too
+     *   small for its text.
+     */
+    fullWidth: function fullWidth() {
+      const style = this.popup.style;
+      const width = style.width;
+
+      function isCutOff(entry) {
+        return entry.element.scrollWidth > entry.element.clientWidth;
+      }
+
+      if (!this.shortened.length) {
+        return 0;
+      }
+      this.showText('full');
+      style.width = 'max-content';
+      style.maxWidth = 'none';
+      const needed = this.shortened.some(isCutOff) ? Infinity : this.popup.offsetWidth;
+      style.width = width;
+      style.maxWidth = '';
+      this.showText('short');
+      return needed;
+    },
+
+    /**
+     * Shows shortened entries in full where the list has been made wide enough.
+     *
+     * All of them change together, so that the list stays easy to compare.
+     *
+     * @param {number} fullWidth
+     *   The return value of fullWidth().
+     */
+    fitText: function fitText(fullWidth) {
+      this.showText(this.popup.offsetWidth >= fullWidth ? 'full' : 'short');
+    },
+
+    /**
+     * Shows one form of the entries that have been shortened.
+     *
+     * @param {string} form
+     *   Either 'full' or 'short'.
+     */
+    showText: function showText(form) {
+      function setText(entry) {
+        if (entry.element.textContent !== entry[form]) {
+          entry.element.textContent = entry[form];
+        }
+      }
+
+      this.shortened.forEach(setText);
     },
 
     /**
