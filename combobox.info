@@ -1,5 +1,5 @@
 name = Combobox
-description = A keyboard-first combo box form element that completes what you type to the entry it can only mean.
+description = A keyboard-first combo box for forms and fields that completes what you type to the entry it can only mean.
 package = User interface
 backdrop = 1.x
 type = module

@@ -3,3 +3,9 @@ name = Combobox element
 description = The combobox element completes typed text to the one entry it can mean, on the server.
 group = Combobox
 file = combobox.test
+
+[ComboboxFieldTestCase]
+name = Combobox field widget
+description = The combobox widget stores the right values for list, term reference and entity reference fields.
+group = Combobox
+file = combobox.test

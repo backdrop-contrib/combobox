@@ -1,7 +1,8 @@
 # Combobox
 
-A keyboard-first combo box form element for Backdrop CMS, in the manner of a
-Visual FoxPro or Windows combo box.
+A combo box for Backdrop CMS: a box you can type in or choose from, using only
+the keyboard if you like. It is a widget for fields, and a form element for
+developers.
 
 What you type is completed to the one entry it can mean. Type `Hel` where the
 list holds *Hello* and *Goodbye*, press Enter, and the value is *Hello*, never
@@ -9,15 +10,27 @@ a new entry called "Hel". A browser's own `<input list>` and most
 autocomplete widgets store whatever was typed, which is how a list ends up
 holding both "UK" and "United Kingdom".
 
-The same rule runs on the server, so the element behaves correctly with
+The same rule runs on the server, so a value is checked properly even with
 JavaScript turned off.
+
+![A combobox open below its box, listing customers in four columns: name, account, town and balance](images/combobox-columns.png)
 
 ## Features
 
+- A **field widget** for List, Term reference and Entity reference fields:
+  choose Combobox when adding a field, or change an existing field's widget.
+  Term reference fields can allow new terms.
+- **Extra columns** for Entity reference fields: tick which fields of the
+  referenced content to show, and find an entry by any of them.
+- **Add and Edit buttons** beside a reference field: add or change an entry in a
+  dialog, without leaving the form you are filling in.
 - Two styles: **list** (the value must be one of the entries) and **combo**
   (an entry not in the list is accepted as new).
 - A drop-down arrow opens the whole list, as a select list does; or type.
 - Typing narrows the list and highlights the first match.
+- Several columns, with headings, if you want them: show an account number and
+  town beside each customer, and find the customer by typing any of them.
+- The drop-down list can be resized: drag the grip in its bottom corner.
 - Down / Up move the highlight; Alt+Down or F4 opens and closes the list;
   Escape closes it; Enter or Tab takes the highlighted entry.
 - Text that could mean more than one entry is refused with a clear message,
@@ -34,6 +47,8 @@ None beyond Backdrop CMS core.
 
 - Install this module using the official Backdrop CMS instructions at
   https://docs.backdropcms.org/documentation/extend-with-modules.
+- Site builders: when adding a List, Term reference or Entity reference field to
+  a content type, choose **Combobox** as its widget.
 - Developers use the `combobox` element in their forms; see MANUAL.md.
 - To try it, also enable **Combobox example** and visit
   Configuration > Development > Combobox example.
@@ -42,6 +57,16 @@ None beyond Backdrop CMS core.
 
 Additional documentation is located in the Wiki:
 https://github.com/backdrop-contrib/combobox/wiki/Documentation
+
+## Known Issues
+
+- While creating this module we found a bug in Backdrop core's token browser:
+  on a page with a "Browse available tokens" link, its script can take over
+  every button, not only its own. Buttons stop working and their text changes to
+  "Collapse" or "Expand". Combobox guards its own buttons against this, but
+  others can still be affected, such as the dropdown buttons in Views and an
+  editor's toolbar. Reloading the page puts them right until it happens again.
+  See https://github.com/backdrop/backdrop-issues/issues/7278.
 
 ## Issues
 

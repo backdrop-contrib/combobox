@@ -140,6 +140,64 @@ class ComboboxTestCase extends BackdropWebTestCase {
   }
 
   /**
+   * Options that are rows of columns.
+   */
+  public function testColumns() {
+    $this->postExample(array('customer' => 'bright'));
+    $this->assertText('customer = [3]', 'A row is found by its first column.');
+    $this->assertFieldByName('customer', 'Brightside Signs & Print', 'The box shows the first column.');
+
+    $this->postExample(array('customer' => 'b-1014'));
+    $this->assertText('customer = [14]', 'A row is found by another column.');
+
+    $this->postExample(array('customer' => 'John Smith'));
+    $this->assertText('could mean more than one entry', 'A shared name alone is ambiguous.');
+    $this->assertText('John Smith (C-1021, Doncaster, 35.00)', 'The message tells the two apart.');
+
+    $this->postExample(array('customer' => 'C-1022'));
+    $this->assertText('customer = [22]', 'The account number picks one of the two.');
+    $this->assertFieldByName('customer', 'John Smith (C-1022, Wakefield, 0.00)', 'The box shows which of the two.');
+
+    // What the box then holds is submitted again and means the same row.
+    $this->postExample(array('customer' => 'John Smith (C-1022, Wakefield, 0.00)'));
+    $this->assertText('customer = [22]', 'The distinguishing text is accepted back.');
+  }
+
+  /**
+   * Splitting options into labels and columns.
+   */
+  public function testRows() {
+    $rows = combobox_rows(array(1 => 'Same', 2 => 'Same', 3 => 'Other'));
+    $this->assertEqual($rows['labels'], array(
+      1 => 'Same (1)',
+      2 => 'Same (2)',
+      3 => 'Other',
+    ), 'Plain duplicates are told apart by key.');
+
+    $rows = combobox_rows(array(
+      1 => array('Same', 'x'),
+      2 => array('Same', 'x'),
+    ));
+    $this->assertEqual($rows['labels'], array(
+      1 => 'Same (x) (1)',
+      2 => 'Same (x) (2)',
+    ), 'Identical rows are told apart by key.');
+
+    $rows = combobox_rows(array('a' => array('Leeds', 'LS1')), 'combo');
+    $searched = combobox_searched_cells($rows, array('#combobox_style' => 'combo'));
+    $result = combobox_match($rows['labels'], 'LS', $searched);
+    $this->assertEqual($result['status'], 'none', 'Combo style matches only the text itself.');
+
+    $settings = combobox_column_settings(array(
+      'Name',
+      array('label' => 'Total', 'width' => '6em', 'align' => 'right'),
+      array('width' => '1px;color:red', 'align' => 'x'),
+    ));
+    $this->assertEqual($settings[1]['width'], '6em', 'A CSS length is accepted.');
+    $this->assertEqual($settings[2]['width'] . $settings[2]['align'], '', 'Anything else is dropped.');
+  }
+
+  /**
    * An option whose key is 0 is a choice, not an empty box.
    */
   public function testZeroKey() {
@@ -218,4 +276,615 @@ function combobox_test_form(array $form, array &$form_state, $style, $required) 
     '#required' => $required,
   );
   return $form;
+}
+
+/**
+ * Tests the combobox field widget by editing content.
+ */
+class ComboboxFieldTestCase extends BackdropWebTestCase {
+
+  /**
+   * The minimal profile: nothing here needs the standard site.
+   *
+   * @var string
+   */
+  protected $profile = 'testing';
+
+  /**
+   * Terms keyed by a short name.
+   *
+   * @var array
+   */
+  protected $terms = array();
+
+  /**
+   * {@inheritdoc}
+   */
+  protected function setUp() {
+    parent::setUp(array(
+      'combobox',
+      'node',
+      'list',
+      'number',
+      'taxonomy',
+      'entityreference',
+      'field_ui',
+    ));
+    $this->backdropCreateContentType(array('type' => 'thing', 'name' => 'Thing'));
+    $this->backdropCreateContentType(array('type' => 'other', 'name' => 'Other'));
+    $this->backdropLogin($this->backdropCreateUser(array(
+      'access content',
+      'bypass node access',
+      'administer content types',
+      'administer fields',
+    )));
+
+    taxonomy_vocabulary_save(new TaxonomyVocabulary(array(
+      'name' => 'Towns',
+      'machine_name' => 'towns',
+    )));
+    $this->terms['north'] = $this->createTerm('North');
+    $this->terms['leeds'] = $this->createTerm('Leeds', $this->terms['north']);
+    $this->terms['leeds2'] = $this->createTerm('Leeds', $this->terms['north']);
+    $this->terms['rotherham'] = $this->createTerm('Rotherham', $this->terms['north']);
+  }
+
+  /**
+   * Creates a term in the Towns vocabulary.
+   *
+   * @param string $name
+   *   The term's name.
+   * @param int $parent
+   *   The parent term's ID.
+   *
+   * @return int
+   *   The new term's ID.
+   */
+  protected function createTerm($name, $parent = 0) {
+    $term = entity_create('taxonomy_term', array(
+      'name' => $name,
+      'vocabulary' => 'towns',
+      'langcode' => LANGUAGE_NONE,
+      'parent' => array($parent),
+    ));
+    taxonomy_term_save($term);
+    return $term->tid;
+  }
+
+  /**
+   * Creates a field on the Thing type, using the combobox widget.
+   *
+   * @param string $name
+   *   The field's name.
+   * @param string $type
+   *   The field type.
+   * @param array $settings
+   *   The field settings.
+   * @param array $widget_settings
+   *   The widget settings.
+   * @param int $cardinality
+   *   The number of values.
+   * @param array $instance
+   *   More instance properties.
+   */
+  protected function createField($name, $type, array $settings, array $widget_settings = array(), $cardinality = 1, array $instance = array()) {
+    field_create_field(array(
+      'field_name' => $name,
+      'type' => $type,
+      'cardinality' => $cardinality,
+      'settings' => $settings,
+    ));
+    field_create_instance($instance + array(
+      'field_name' => $name,
+      'entity_type' => 'node',
+      'bundle' => 'thing',
+      'label' => 'Box & ' . $name,
+      'widget' => array('type' => 'combobox', 'settings' => $widget_settings),
+    ));
+  }
+
+  /**
+   * Saves a Thing with some values and returns it freshly loaded.
+   *
+   * @param array $edit
+   *   Values keyed by element name.
+   * @param int $nid
+   *   (optional) The node to edit, instead of adding one.
+   *
+   * @return Node|false
+   *   The node, or FALSE if it was not saved.
+   */
+  protected function saveThing(array $edit, $nid = NULL) {
+    $path = $nid ? 'node/' . $nid . '/edit' : 'node/add/thing';
+    $title = $this->randomName();
+    $this->backdropPost($path, $edit + array('title' => $title), t('Save'));
+    return $this->backdropGetNodeByTitle($title, TRUE);
+  }
+
+  /**
+   * Returns a field's stored values.
+   *
+   * @param Node|false $node
+   *   The node.
+   * @param string $name
+   *   The field's name.
+   * @param string $column
+   *   The column.
+   *
+   * @return array
+   *   The values.
+   */
+  protected function stored($node, $name, $column) {
+    $values = array();
+    foreach ($node ? (array) field_get_items('node', $node, $name) : array() as $item) {
+      if (is_array($item)) {
+        $values[] = $item[$column];
+      }
+    }
+    return $values;
+  }
+
+  /**
+   * List fields: keys are stored, including 0, and errors are clear.
+   */
+  public function testList() {
+    $this->createField('f_text', 'list_text', array(
+      'allowed_values' => array('s' => 'Small & light', 'l' => 'Large'),
+    ), array(), 1, array('required' => TRUE));
+    $this->createField('f_int', 'list_integer', array(
+      'allowed_values' => array(0 => 'None', 5 => 'Five'),
+    ));
+    $text = 'f_text[und][0][value]';
+    $int = 'f_int[und][0][value]';
+
+    $node = $this->saveThing(array($text => 'sm', $int => 'none'));
+    $this->assertEqual($this->stored($node, 'f_text', 'value'), array('s'), 'The key of the completed entry is stored.');
+    $this->assertEqual($this->stored($node, 'f_int', 'value'), array(0), 'A key of 0 is stored.');
+
+    $this->backdropGet('node/' . $node->nid . '/edit');
+    $this->assertFieldByName($text, 'Small & light', 'The edit form shows the label.');
+    $this->assertFieldByName($int, 'None', 'The edit form shows the label of 0.');
+
+    $node = $this->saveThing(array($int => ''), $node->nid);
+    $this->assertEqual($this->stored($node, 'f_int', 'value'), array(), 'An emptied box removes the value.');
+
+    $this->assertFalse($this->saveThing(array($text => 'huge')), 'Text not in the list is not saved.');
+    $this->assertRaw('Box &amp; f_text</em>', 'The error names the field, escaped once.');
+    $this->assertFalse($this->saveThing(array($text => '')), 'A required box may not be empty.');
+    $this->assertText('field is required', 'The required message is shown.');
+    $this->assertNoText('press the plus button', 'A list field has no plus button.');
+  }
+
+  /**
+   * Term reference fields, without and with new terms.
+   */
+  public function testTerms() {
+    $settings = array(
+      'allowed_values' => array(
+        array('vocabulary' => 'towns', 'parent' => $this->terms['north']),
+      ),
+    );
+    $this->createField('f_town', 'taxonomy_term_reference', $settings);
+    $this->createField('f_new', 'taxonomy_term_reference', $settings, array('allow_new' => 1), FIELD_CARDINALITY_UNLIMITED);
+    $town = 'f_town[und][0][tid]';
+    $new = 'f_new[und][0][tid]';
+
+    $node = $this->saveThing(array($town => 'roth', $new => 'roth'));
+    $rotherham = array($this->terms['rotherham']);
+    $this->assertEqual($this->stored($node, 'f_town', 'tid'), $rotherham, 'A term is found by its start.');
+    $this->assertEqual($this->stored($node, 'f_new', 'tid'), $rotherham, 'Allowing new terms still completes to the term there is.');
+
+    $this->assertFalse($this->saveThing(array($town => 'Barnsley')), 'A new term is refused unless allowed.');
+
+    // Two terms share a name.
+    $second = 'Leeds (' . $this->terms['leeds2'] . ')';
+    $node = $this->saveThing(array($town => $second, $new => $second));
+    $this->assertEqual($this->stored($node, 'f_town', 'tid'), array($this->terms['leeds2']), 'The second Leeds can be chosen.');
+    $this->backdropGet('node/' . $node->nid . '/edit');
+    $this->assertFieldByName($new, $second, 'The box says which Leeds.');
+    $node = $this->saveThing(array(), $node->nid);
+    $this->assertEqual($this->stored($node, 'f_new', 'tid'), array($this->terms['leeds2']), 'Saving unchanged keeps the term.');
+
+    // A new term, in two boxes: the second box is there once a value is saved.
+    $node = $this->saveThing(array(
+      $new => 'Barnsley',
+      'f_new[und][1][tid]' => ' barnsley',
+      'f_new[und][0][_weight]' => 1,
+      'f_new[und][1][_weight]' => 0,
+    ), $node->nid);
+    $made = taxonomy_term_load_multiple_by_name('Barnsley', 'towns');
+    $this->assertEqual(count($made), 1, 'The new term is created once.');
+    $tid = key($made);
+    $this->assertEqual($this->stored($node, 'f_new', 'tid'), array($tid), 'The new term is stored.');
+    $this->assertEqual(array_keys(taxonomy_term_load_parents($tid)), array($this->terms['north']), 'The new term is in the branch the field uses.');
+    $this->backdropGet('node/' . $node->nid . '/edit');
+    $this->assertFieldByName($new, 'Barnsley', 'The new term is listed afterwards.');
+
+    // A preview has not saved the term yet.
+    $this->backdropPost('node/' . $node->nid . '/edit', array($new => 'Wakefield'), t('Preview'));
+    $this->assertFalse(taxonomy_term_load_multiple_by_name('Wakefield', 'towns'), 'A preview creates no term.');
+  }
+
+  /**
+   * Entity reference fields, across two content types and several values.
+   */
+  public function testReferences() {
+    $this->createField('f_ref', 'entityreference', array(
+      'target_type' => 'node',
+      'handler' => 'base',
+      'handler_settings' => array('target_bundles' => array(
+        'thing' => 'thing',
+        'other' => 'other',
+      )),
+    ), array(), FIELD_CARDINALITY_UNLIMITED);
+    $one = $this->backdropCreateNode(array(
+      'type' => 'thing',
+      'title' => 'Same <b>title</b> & more',
+    ));
+    $two = $this->backdropCreateNode(array(
+      'type' => 'other',
+      'title' => 'Same <b>title</b> & more',
+    ));
+    $three = $this->backdropCreateNode(array(
+      'type' => 'other',
+      'title' => 'Alone',
+    ));
+    $box = 'f_ref[und][0][target_id]';
+
+    $node = $this->saveThing(array($box => 'alo'));
+    $this->assertEqual($this->stored($node, 'f_ref', 'target_id'), array($three->nid), 'A node is found by its start.');
+
+    $edit = array(
+      'f_ref[und][1][target_id]' => 'Same <b>title</b> & more (Other)',
+    );
+    $node = $this->saveThing($edit, $node->nid);
+    $expected = array($three->nid, $two->nid);
+    $this->assertEqual($this->stored($node, 'f_ref', 'target_id'), $expected, 'Two nodes sharing a title are told apart by content type.');
+
+    $this->assertFalse($this->saveThing(array($box => 'Same')), 'A shared title alone is refused.');
+    $this->assertText('could mean more than one entry', 'The message says why.');
+    $this->assertRaw('Same &lt;b&gt;title&lt;/b&gt; &amp; more (Thing)', 'The title is escaped once.');
+    $this->assertNoRaw('Same <b>title</b>', 'The title is escaped.');
+
+    $this->backdropPost('node/add/thing', array($box => 'alone'), t('Add another'));
+    $this->assertFieldByName($box, 'Alone', 'Adding another box keeps the first.');
+    $this->assertFieldByName('f_ref[und][1][target_id]', '', 'There is a second box.');
+    $this->assertRaw('data-combobox-columns="[]"', 'The content type column has no stray heading.');
+    $this->assertTrue($one->nid, 'Both nodes exist.');
+  }
+
+  /**
+   * Fields of what is referred to can be shown as further columns.
+   */
+  public function testReferenceColumns() {
+    // Fields on the Other type for the columns to show.
+    $fields = array(
+      'c_account' => array('text', 'Account & no'),
+      'c_seats' => array('number_integer', 'Seats'),
+      'c_notes' => array('text_long', 'Notes'),
+    );
+    foreach ($fields as $name => $info) {
+      field_create_field(array(
+        'field_name' => $name,
+        'type' => $info[0],
+        'cardinality' => $name == 'c_account' ? 2 : 1,
+      ));
+      field_create_instance(array(
+        'field_name' => $name,
+        'entity_type' => 'node',
+        'bundle' => 'other',
+        'label' => $info[1],
+        // Being hidden on the page does not empty the column.
+        'display' => array(
+          'default' => array('type' => $name == 'c_seats' ? 'hidden' : 'text_default'),
+        ),
+      ));
+    }
+    $settings = array('target_bundles' => array('other' => 'other'));
+    $this->createField('f_ref', 'entityreference', array(
+      'target_type' => 'node',
+      'handler' => 'base',
+      'handler_settings' => $settings,
+    ));
+    $nodes = array();
+    $titles = array('A-1' => 'Smith', 'A-2' => 'Smith', '<b>&3' => 'Jones');
+    foreach ($titles as $account => $title) {
+      $nodes[$account] = $this->backdropCreateNode(array(
+        'type' => 'other',
+        'title' => $title,
+        'c_account' => array(LANGUAGE_NONE => array(
+          array('value' => $account),
+          array('value' => 'x' . $account),
+        )),
+        'c_seats' => array(LANGUAGE_NONE => array(array('value' => 7))),
+      ));
+    }
+
+    // Choosing the columns.
+    $path = 'admin/structure/types/manage/thing/fields/f_ref';
+    $this->backdropGet($path);
+    $name = 'instance[widget][settings][columns]';
+    $this->assertFieldByName($name . '[c_account]', NULL, 'A text field is offered.');
+    $this->assertNoFieldByName($name . '[c_notes]', NULL, 'A long text field is not.');
+    $this->assertRaw('Account &amp; no', 'The label is escaped once.');
+    $this->backdropPost(NULL, array(
+      $name . '[c_account]' => TRUE,
+      $name . '[c_seats]' => TRUE,
+    ), t('Save settings'));
+    field_cache_clear();
+    $instance = field_info_instance('node', 'f_ref', 'thing');
+    $expected = array('c_account', 'c_seats');
+    $this->assertIdentical($instance['widget']['settings']['columns'], $expected, 'The names of the ticked fields are saved.');
+
+    // The list.
+    $box = 'f_ref[und][0][target_id]';
+    $input = '//input[@name="' . $box . '"]';
+    $this->backdropGet('node/add/thing');
+    $columns = json_decode($this->attribute($input, 'data-combobox-columns'), TRUE);
+    $labels = array();
+    foreach ($columns as $column) {
+      $labels[] = $column['label'];
+    }
+    $this->assertEqual($labels, array('Title', 'Account & no', 'Seats'), 'Each column has a heading.');
+    $this->assertEqual($columns[2]['align'], 'right', 'Numbers are aligned right.');
+    $cells = $this->attribute('//option[@value="Jones"]', 'data-cells');
+    $this->assertEqual(json_decode($cells), array('Jones', '<b>&3, x<b>&3', '7'), 'Every value is there, as plain text.');
+    $url = $this->attribute($input, 'data-combobox-options');
+
+    // Finding an entry by its columns.
+    $node = $this->saveThing(array($box => 'a-2'));
+    $this->assertEqual($this->stored($node, 'f_ref', 'target_id'), array($nodes['A-2']->nid), 'An entry is found by another column.');
+    $this->backdropGet('node/' . $node->nid . '/edit');
+    $this->assertFieldByName($box, 'Smith (A-2, xA-2, 7)', 'Entries sharing a title are told apart by their columns.');
+
+    // The list that is fetched after something is saved in the dialog.
+    $this->openUrl($url);
+    $list = json_decode($this->backdropGetContent(), TRUE);
+    $columns = json_decode($list['columns'], TRUE);
+    $this->assertEqual($columns[1]['label'], 'Account & no', 'A list fetched again keeps its headings.');
+
+    // Two content types: the type comes before the chosen columns.
+    $this->backdropCreateNode(array('type' => 'thing', 'title' => 'Plain'));
+    $field = field_info_field('f_ref');
+    $field['settings']['handler_settings']['target_bundles']['thing'] = 'thing';
+    field_update_field($field);
+    $this->backdropGet('node/add/thing');
+    $columns = json_decode($this->attribute($input, 'data-combobox-columns'), TRUE);
+    $this->assertEqual($columns[1]['label'], 'Type', 'The type column has a heading.');
+    $cells = $this->attribute('//option[@value="Plain"]', 'data-cells');
+    $this->assertEqual(json_decode($cells), array('Plain', 'Thing', '', ''), 'A type without the fields has blank cells.');
+
+    // Core lists what the user may not view, unless a View or the handler
+    // says otherwise. Its fields must stay out of the list.
+    $viewer = $this->backdropCreateUser(array('create thing content'));
+    $GLOBALS['user'] = $viewer;
+    backdrop_static_reset('combobox_field_cells');
+    backdrop_static_reset('node_access');
+    $nid = $nodes['A-1']->nid;
+    $cells = combobox_field_cells('node', array($nid), array('c_account'));
+    $this->assertEqual($cells, array($nid => array('')), 'Cells are blank for content the user may not view.');
+
+    // A deleted field is dropped quietly.
+    field_delete_field('c_seats');
+    $this->backdropGet('node/add/thing');
+    $columns = json_decode($this->attribute($input, 'data-combobox-columns'), TRUE);
+    $this->assertEqual(count($columns), 3, 'A column whose field is deleted goes too.');
+  }
+
+  /**
+   * The widget can be chosen and set up in the field pages.
+   */
+  public function testSettings() {
+    $this->createField('f_town', 'taxonomy_term_reference', array(
+      'allowed_values' => array(array('vocabulary' => 'towns', 'parent' => 0)),
+    ));
+    $path = 'admin/structure/types/manage/thing/fields/f_town';
+    $this->backdropGet($path . '/widget-type');
+    $this->assertOption('edit-widget-type', 'combobox', 'Combobox is offered for a term reference.');
+    $this->backdropGet($path);
+    $boxes = $this->xpath('//fieldset[.//input[contains(@name, "[size]")] and .//input[contains(@name, "[edit_button]")]]');
+    $this->assertTrue($boxes, 'The settings are together in a box.');
+
+    $this->backdropPost($path, array(
+      'instance[widget][settings][size]' => 44,
+      'instance[widget][settings][allow_new]' => 1,
+      'f_town[und][0][tid]' => 'roth',
+    ), t('Save settings'));
+    field_cache_clear();
+    $instance = field_info_instance('node', 'f_town', 'thing');
+    $this->assertEqual($instance['widget']['settings']['size'], 44, 'The size is saved.');
+    $this->assertTrue($instance['widget']['settings']['allow_new'], 'Allowing new terms is saved.');
+    $this->backdropGet('node/add/thing');
+    $this->assertFieldByName('f_town[und][0][tid]', 'Rotherham', 'The default value is used.');
+  }
+
+  /**
+   * Returns an attribute of the first element matching an XPath query.
+   *
+   * @param string $xpath
+   *   The query.
+   * @param string $attribute
+   *   The attribute.
+   *
+   * @return string|null
+   *   Its value, or NULL if there is no such element.
+   */
+  protected function attribute($xpath, $attribute) {
+    $found = $this->xpath($xpath);
+    return $found ? (string) $found[0][$attribute] : NULL;
+  }
+
+  /**
+   * Opens an address taken from the page, which has its own query string.
+   *
+   * @param string $url
+   *   The address.
+   *
+   * @return string
+   *   The response.
+   */
+  protected function openUrl($url) {
+    return $this->curlExec(array(
+      CURLOPT_HTTPGET => TRUE,
+      CURLOPT_URL => $this->getAbsoluteUrl($url),
+      CURLOPT_NOBODY => FALSE,
+    ));
+  }
+
+  /**
+   * A form kept from before an entry was added or renamed accepts it.
+   */
+  public function testCachedForm() {
+    $this->createField('f_new', 'taxonomy_term_reference', array(
+      'allowed_values' => array(array('vocabulary' => 'towns', 'parent' => 0)),
+    ), array('allow_new' => 1));
+    $this->createField('f_ref', 'entityreference', array(
+      'target_type' => 'node',
+      'handler' => 'base',
+      'handler_settings' => array('target_bundles' => array('other' => 'other')),
+    ), array(), FIELD_CARDINALITY_UNLIMITED);
+
+    // Pressing the button has the form cached.
+    $this->backdropPost('node/add/thing', array(), t('Add another'));
+    $this->backdropPost(NULL, array('f_ref[und][0][target_id]' => 'Later'), t('Save'));
+    $this->assertText('press the plus button', 'The error says how to add an entry.');
+    $title = $this->randomName();
+    $tid = $this->createTerm('Roth');
+    $node = $this->backdropCreateNode(array(
+      'type' => 'other',
+      'title' => 'Later',
+    ));
+    $this->backdropPost(NULL, array(
+      'title' => $title,
+      'f_new[und][0][tid]' => 'Roth',
+      'f_ref[und][0][target_id]' => 'Later',
+    ), t('Save'));
+    $thing = $this->backdropGetNodeByTitle($title, TRUE);
+    $this->assertEqual($this->stored($thing, 'f_new', 'tid'), array($tid), 'The added term is used, not Rotherham and not a second one.');
+    $this->assertEqual(count(taxonomy_term_load_multiple_by_name('Roth', 'towns')), 1, 'There is still one such term.');
+    $this->assertEqual($this->stored($thing, 'f_ref', 'target_id'), array($node->nid), 'The added content is accepted.');
+  }
+
+  /**
+   * The Add and Edit buttons follow the user's permissions and the settings.
+   */
+  public function testButtonAccess() {
+    $this->createField('f_town', 'taxonomy_term_reference', array(
+      'allowed_values' => array(array('vocabulary' => 'towns', 'parent' => 0)),
+    ));
+    $this->createField('f_ref', 'entityreference', array(
+      'target_type' => 'node',
+      'handler' => 'base',
+      'handler_settings' => array('target_bundles' => array('other' => 'other')),
+    ));
+    $writer = $this->backdropCreateUser(array(
+      'access content',
+      'create thing content',
+      'create other content',
+      'edit own other content',
+    ));
+    foreach (array('Mine' => $writer->uid, 'Theirs' => 1) as $title => $uid) {
+      $this->backdropCreateNode(array(
+        'type' => 'other',
+        'title' => $title,
+        'uid' => $uid,
+      ));
+    }
+
+    $this->backdropLogin($writer);
+    $this->backdropGet('node/add/thing');
+    $town = '//div[contains(@class, "field-name-f-town")]';
+    $ref = '//div[contains(@class, "field-name-f-ref")]';
+    $this->assertNull($this->attribute($town . '//button', 'class'), 'No buttons for terms without a taxonomy permission.');
+    $this->assertFalse($this->attribute($town . '//input', 'data-combobox-options'), 'Nor the address of the list.');
+    $this->assertTrue($this->attribute($ref . '//button[contains(@class, "combobox-add")]', 'data-url'), 'Add is offered for content the user may create.');
+    $this->assertEqual($this->attribute($ref . '//option[@value="Mine"]', 'data-edit'), '1', 'Their own content can be edited.');
+    $this->assertFalse($this->attribute($ref . '//option[@value="Theirs"]', 'data-edit'), 'Someone else\'s cannot.');
+
+    // The list's address works for this user, and only as it was given.
+    $url = $this->attribute($ref . '//input', 'data-combobox-options');
+    $list = backdrop_json_decode($this->openUrl($url));
+    $this->assertResponse(200);
+    $this->assertTrue(strpos($list['options'], 'value="Mine"') !== FALSE, 'The list is returned.');
+    $this->openUrl(str_replace('f_ref', 'f_town', $url));
+    $this->assertResponse(403, 'The address cannot be changed to another field.');
+    $this->openUrl(preg_replace('/token=[^&]+/', 'token=x', $url));
+    $this->assertResponse(403, 'A made-up token is refused.');
+    $this->backdropLogin($this->backdropCreateUser(array('access content')));
+    $this->openUrl($url);
+    $this->assertResponse(403, 'Another user cannot use it.');
+    $this->backdropGet('combobox/dialog/add', array('query' => array(
+      'combobox_dialog' => 'node',
+      'bundles' => 'thing,other',
+    )));
+    $this->assertResponse(403, 'Nothing is offered to somebody who may add nothing.');
+
+    $instance = field_info_instance('node', 'f_ref', 'thing');
+    $instance['widget']['settings']['add_button'] = 0;
+    $instance['widget']['settings']['edit_button'] = 0;
+    field_update_instance($instance);
+    $this->backdropLogin($writer);
+    $this->backdropGet('node/add/thing');
+    $this->assertNull($this->attribute($ref . '//button', 'class'), 'The settings turn the buttons off.');
+  }
+
+  /**
+   * Adding and editing in the dialog.
+   */
+  public function testDialog() {
+    $this->createField('f_town', 'taxonomy_term_reference', array(
+      'allowed_values' => array(
+        array('vocabulary' => 'towns', 'parent' => $this->terms['north']),
+      ),
+    ));
+    $this->createField('f_ref', 'entityreference', array(
+      'target_type' => 'node',
+      'handler' => 'base',
+      'handler_settings' => array('target_bundles' => array()),
+    ));
+    $this->backdropLogin($this->backdropCreateUser(array(
+      'access content',
+      'bypass node access',
+      'administer taxonomy',
+    )));
+
+    // A term, starting with what was typed, in the field's own branch.
+    $this->backdropGet('node/add/thing');
+    $add = '//button[contains(@class, "combobox-add")]';
+    $town = '//div[contains(@class, "field-name-f-town")]';
+    $ref = '//div[contains(@class, "field-name-f-ref")]';
+    $list_url = $this->attribute($town . '//input', 'data-combobox-options');
+    $add_url = $this->attribute($town . $add, 'data-url');
+    $ref_url = $this->attribute($ref . $add, 'data-url');
+    $this->openUrl($add_url . '&combobox_name=Wath%20%3Cb%3E');
+    $this->assertFieldByName('name', 'Wath <b>', 'The form starts with the text typed.');
+    $this->assertNoLink('Cancel', 'The dialog has no Cancel link.');
+    $this->backdropPost(NULL, array('name' => ''), t('Save'));
+    $this->assertRaw('combobox-dialog-page', 'A form with an error stays in the dialog.');
+    $this->assertText('field is required', 'The error is shown.');
+    $this->backdropPost(NULL, array('name' => 'Wath'), t('Save'));
+    $made = taxonomy_term_load_multiple_by_name('Wath', 'towns');
+    $tid = key($made);
+    $this->assertEqual($this->attribute('//div[@data-saved]', 'data-saved'), $tid, 'The dialog is told which term was saved.');
+    $this->assertEqual(array_keys(taxonomy_term_load_parents($tid)), array($this->terms['north']), 'The term is in the branch the field uses.');
+    $list = backdrop_json_decode($this->openUrl($list_url));
+    $this->assertTrue(strpos($list['options'], 'value="Wath" data-key="' . $tid . '" data-edit="1"') !== FALSE, 'The new term is in the list.');
+
+    // Renaming it.
+    $this->backdropGet('taxonomy/term/' . $tid . '/edit', array('query' => array('combobox_dialog' => 'taxonomy_term')));
+    $this->backdropPost(NULL, array('name' => 'Wath upon Dearne'), t('Save'));
+    $this->assertEqual($this->attribute('//div[@data-saved]', 'data-saved'), $tid, 'The dialog is told that the term was edited.');
+
+    // Content of several types: choose one first.
+    $this->openUrl($ref_url . '&combobox_name=Fresh');
+    $this->clickLink('Other');
+    $this->assertFieldByName('title', 'Fresh', 'The text typed is carried through the choice.');
+    $this->backdropPost(NULL, array(), t('Save'));
+    $node = $this->backdropGetNodeByTitle('Fresh', TRUE);
+    $this->assertEqual($this->attribute('//div[@data-saved]', 'data-saved'), $node->nid, 'The dialog is told which content was saved.');
+    $this->backdropGet('node/' . $node->nid);
+    $this->assertNoText('has been created', 'No message is left over for the next page.');
+    $this->assertNoRaw('combobox-dialog-page', 'Other pages are untouched.');
+  }
+
 }

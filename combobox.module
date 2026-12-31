@@ -3,12 +3,42 @@
  * @file
  * Provides the 'combobox' form element.
  *
- * A text box with a list, in the manner of a Visual FoxPro combo box. What is
- * typed is completed to the one entry it can mean: type "Hel" where the list
- * holds Hello and Goodbye, press Enter, and the value is Hello, never a new
- * entry "Hel". The same rule is applied on the server, so the element behaves
- * correctly without JavaScript.
+ * A text box with a list. What is typed is completed to the one entry it can
+ * mean: type "Hel" where the list holds Hello and Goodbye, press Enter, and the
+ * value is Hello, never a new entry "Hel". The same rule is applied on the
+ * server, so a value is checked properly even without JavaScript.
  */
+
+/**
+ * Implements hook_menu().
+ */
+function combobox_menu() {
+  // The three pages behind the field widget's Add and Edit buttons.
+  $items['combobox/dialog/add'] = array(
+    'title' => 'What would you like to add?',
+    'page callback' => 'combobox_dialog_add_page',
+    'access arguments' => array('access content'),
+    'type' => MENU_CALLBACK,
+    'file' => 'combobox.pages.inc',
+  );
+  $items['combobox/dialog/saved'] = array(
+    'title' => 'Saved',
+    'page callback' => 'combobox_dialog_saved_page',
+    // Says only that something was saved, and repeats the ID it was given.
+    'access callback' => TRUE,
+    'type' => MENU_CALLBACK,
+    'file' => 'combobox.pages.inc',
+  );
+  $items['combobox/options'] = array(
+    'title' => 'Options',
+    'page callback' => 'combobox_options_page',
+    'delivery callback' => 'backdrop_json_deliver',
+    'access callback' => 'combobox_options_access',
+    'type' => MENU_CALLBACK,
+    'file' => 'combobox.pages.inc',
+  );
+  return $items;
+}
 
 /**
  * Implements hook_element_info().
@@ -17,10 +47,12 @@ function combobox_element_info() {
   $types['combobox'] = array(
     '#input' => TRUE,
     '#options' => array(),
-    // 'list': the value must be one of the options (VFP's drop-down list).
-    // 'combo': a value not in the list is accepted as new (VFP's drop-down
-    // combo).
+    // 'list': the value must be one of the options.
+    // 'combo': a value not in the list is accepted as new.
     '#combobox_style' => 'list',
+    // Headings, widths and alignment for options that are rows of columns. Not
+    // '#columns', which Field API sets on every field widget.
+    '#combobox_columns' => array(),
     '#size' => 30,
     '#maxlength' => 255,
     '#value_callback' => 'combobox_value',
@@ -56,7 +88,62 @@ function combobox_library_info() {
     'js' => array($path . '/js/combobox.js' => array()),
     'css' => array($path . '/css/combobox.css' => array()),
   );
+  // The Add and Edit buttons of the field widget.
+  $libraries['combobox.dialog'] = array(
+    'title' => 'Combobox dialog',
+    'version' => NULL,
+    'js' => array($path . '/js/combobox.dialog.js' => array()),
+    'css' => array($path . '/css/combobox.dialog.css' => array()),
+    'dependencies' => array(array('combobox', 'combobox')),
+  );
   return $libraries;
+}
+
+/**
+ * Splits options into the text the box shows and any further columns.
+ *
+ * An option is a label, or a row of columns whose first is the label. In list
+ * style, rows sharing a label are told apart by their other columns, or by
+ * their key where those are the same too: two people called John Smith become
+ * "John Smith (C-1002)" and "John Smith (C-1003)". Otherwise neither could
+ * ever be chosen, as the box submits only its text.
+ *
+ * @param array $options
+ *   The element's #options.
+ * @param string $style
+ *   The element's #combobox_style.
+ *
+ * @return array
+ *   Keyed array with 'labels' (the text for the box), 'first' (the first
+ *   column as given) and 'cells' (a list of the other columns), each keyed by
+ *   option key.
+ */
+function combobox_rows(array $options, $style = 'list') {
+  $rows = array('labels' => array(), 'first' => array(), 'cells' => array());
+  foreach ($options as $key => $option) {
+    $columns = array_map('strval', array_values((array) $option));
+    $rows['first'][$key] = (string) array_shift($columns);
+    $rows['cells'][$key] = $columns;
+  }
+  $rows['labels'] = $rows['first'];
+  if ($style != 'list') {
+    return $rows;
+  }
+
+  $counts = array_count_values($rows['labels']);
+  foreach ($rows['labels'] as $key => $label) {
+    $extra = array_filter($rows['cells'][$key], 'strlen');
+    if ($counts[$label] > 1 && $extra) {
+      $rows['labels'][$key] = $label . ' (' . implode(', ', $extra) . ')';
+    }
+  }
+  $counts = array_count_values($rows['labels']);
+  foreach ($rows['labels'] as $key => $label) {
+    if ($counts[$label] > 1) {
+      $rows['labels'][$key] = $label . ' (' . $key . ')';
+    }
+  }
+  return $rows;
 }
 
 /**
@@ -64,19 +151,23 @@ function combobox_library_info() {
  *
  * Deliberately ordered: an exact match wins outright, then a unique
  * case-insensitive match, then a unique prefix match. Two or more candidates
- * are ambiguous and are never guessed at. js/combobox.js applies the same
- * rule, so the browser and the server always agree.
+ * are ambiguous and are never guessed at. Only when no label matches at all
+ * are the other columns tried, so an account number finds its customer.
+ * js/combobox.js applies the same rule, so the browser and the server always
+ * agree.
  *
  * @param array $options
  *   Option labels keyed by value, as in a select's #options.
  * @param string $typed
  *   What was typed, already trimmed.
+ * @param array $cells
+ *   (optional) Lists of further columns to search, keyed as $options.
  *
  * @return array
  *   Keyed array with 'status': 'match' (with 'key'), 'ambiguous' (with
  *   'candidates', a list of labels) or 'none'.
  */
-function combobox_match(array $options, $typed) {
+function combobox_match(array $options, $typed, array $cells = array()) {
   $exact = array_keys($options, $typed, TRUE);
   if (count($exact) == 1) {
     return array('status' => 'match', 'key' => $exact[0]);
@@ -94,7 +185,29 @@ function combobox_match(array $options, $typed) {
       $prefixed[] = $key;
     }
   }
-  foreach (array($exact, $insensitive, $prefixed) as $keys) {
+  $cell_exact = array();
+  $cell_prefixed = array();
+  if ($lower !== '' && !$exact && !$insensitive && !$prefixed) {
+    foreach ($cells as $key => $columns) {
+      foreach ($columns as $cell) {
+        $position = mb_strpos(mb_strtolower($cell), $lower);
+        if ($position === 0) {
+          $cell_prefixed[$key] = $key;
+          if (mb_strlen($cell) == mb_strlen($typed)) {
+            $cell_exact[$key] = $key;
+          }
+        }
+      }
+    }
+  }
+  $groups = array(
+    $exact,
+    $insensitive,
+    $prefixed,
+    array_values($cell_exact),
+    array_values($cell_prefixed),
+  );
+  foreach ($groups as $keys) {
     if (count($keys) == 1) {
       return array('status' => 'match', 'key' => $keys[0]);
     }
@@ -140,16 +253,61 @@ function combobox_value(array $element, $input = FALSE, array &$form_state = arr
   if ($typed === '') {
     return '';
   }
-  $match = combobox_match($element['#options'], $typed);
+  $rows = combobox_rows($element['#options'], $element['#combobox_style']);
+  $match = combobox_match($rows['labels'], $typed, combobox_searched_cells($rows, $element));
   if ($match['status'] != 'match') {
     return $typed;
   }
   if ($element['#combobox_style'] == 'combo') {
-    return (string) $element['#options'][$match['key']];
+    return $rows['labels'][$match['key']];
   }
   // PHP makes a numeric option key an integer, and core's required check calls
   // the integer 0 empty. A string is also what a select element returns.
   return (string) $match['key'];
+}
+
+/**
+ * Returns the further columns that typed text may match.
+ *
+ * None in combo style: a new entry that happened to start like another
+ * column, such as a postcode, would turn into an existing entry.
+ *
+ * @param array $rows
+ *   The return value of combobox_rows().
+ * @param array $element
+ *   The form element.
+ *
+ * @return array
+ *   Lists of columns keyed by option key.
+ */
+function combobox_searched_cells(array $rows, array $element) {
+  return $element['#combobox_style'] == 'list' ? $rows['cells'] : array();
+}
+
+/**
+ * Returns the element's column settings in the form the script reads.
+ *
+ * @param array $columns
+ *   The element's #combobox_columns: headings, or arrays with 'label', 'width'
+ *   and 'align'.
+ *
+ * @return array
+ *   A list of arrays with 'label', 'width' and 'align'.
+ */
+function combobox_column_settings(array $columns) {
+  $settings = array();
+  foreach (array_values($columns) as $column) {
+    $column = is_array($column) ? $column : array('label' => $column);
+    $column += array('label' => '', 'width' => '', 'align' => '');
+    // The width goes into a style, so only a plain CSS length is let through.
+    $is_length = preg_match('/^\d+(\.\d+)?(px|em|rem|ch|%)$/D', (string) $column['width']);
+    $settings[] = array(
+      'label' => (string) $column['label'],
+      'width' => $is_length ? $column['width'] : '',
+      'align' => in_array($column['align'], array('right', 'center'), TRUE) ? $column['align'] : '',
+    );
+  }
+  return $settings;
 }
 
 /**
@@ -168,15 +326,19 @@ function combobox_value(array $element, $input = FALSE, array &$form_state = arr
  *   The processed element.
  */
 function combobox_process(array $element, array &$form_state) {
+  $rows = combobox_rows($element['#options'], $element['#combobox_style']);
   $typed = combobox_typed($element, $form_state);
   if ($typed !== NULL) {
-    $match = $typed === '' ? array('status' => 'none') : combobox_match($element['#options'], $typed);
-    $element['#combobox_text'] = $match['status'] == 'match' ? (string) $element['#options'][$match['key']] : $typed;
+    $match = array('status' => 'none');
+    if ($typed !== '') {
+      $match = combobox_match($rows['labels'], $typed, combobox_searched_cells($rows, $element));
+    }
+    $element['#combobox_text'] = $match['status'] == 'match' ? $rows['labels'][$match['key']] : $typed;
   }
   else {
     $value = isset($element['#value']) ? $element['#value'] : '';
     if ($element['#combobox_style'] == 'list') {
-      $element['#combobox_text'] = (is_scalar($value) && $value !== '' && isset($element['#options'][$value])) ? (string) $element['#options'][$value] : '';
+      $element['#combobox_text'] = (is_scalar($value) && $value !== '' && isset($rows['labels'][$value])) ? $rows['labels'][$value] : '';
     }
     else {
       $element['#combobox_text'] = is_scalar($value) ? (string) $value : '';
@@ -186,7 +348,8 @@ function combobox_process(array $element, array &$form_state) {
   // keys ("Invalid option"), which would refuse a new combo entry and replace
   // combobox_validate()'s messages. The value callback has already used
   // #options, so from here on they live under a name core does not check.
-  $element['#combobox_options'] = $element['#options'];
+  $element['#combobox_options'] = $rows['labels'];
+  $element['#combobox_rows'] = $rows;
   unset($element['#options']);
 
   // Core gives #ajax a default event only for the element types it knows
@@ -203,8 +366,8 @@ function combobox_process(array $element, array &$form_state) {
     );
   }
 
-  // VFP's SelectOnEntry. In list style nobody edits part of an entry, so a
-  // click selects it for typing over; in combo style the text may be edited.
+  // In list style nobody edits part of an entry, so a click selects it for
+  // typing over; in combo style the text may be edited.
   if (!isset($element['#select_on_entry'])) {
     $element['#select_on_entry'] = $element['#combobox_style'] == 'list';
   }
@@ -235,8 +398,10 @@ function combobox_validate(array $element, array &$form_state) {
   if ($typed === NULL || $typed === '') {
     return;
   }
-  $match = combobox_match($element['#combobox_options'], $typed);
-  $title = isset($element['#title']) ? $element['#title'] : $element['#name'];
+  $cells = combobox_searched_cells($element['#combobox_rows'], $element);
+  $match = combobox_match($element['#combobox_options'], $typed, $cells);
+  // A title is HTML and may already be escaped, as a field's label is.
+  $title = isset($element['#title']) ? decode_entities(strip_tags($element['#title'])) : $element['#name'];
   if ($match['status'] == 'ambiguous') {
     $list = implode(', ', array_slice($match['candidates'], 0, 5));
     if (count($match['candidates']) > 5) {
@@ -249,10 +414,12 @@ function combobox_validate(array $element, array &$form_state) {
     )));
   }
   elseif ($match['status'] == 'none' && $element['#combobox_style'] != 'combo') {
-    form_error($element, t('%typed is not one of the entries in %title.', array(
-      '%typed' => $typed,
-      '%title' => $title,
-    )));
+    $args = array('%typed' => $typed, '%title' => $title);
+    $message = t('%typed is not one of the entries in %title.', $args);
+    if (!empty($element['#combobox_links']['add'])) {
+      $message .= ' ' . t('To add it, press the plus button beside the box.');
+    }
+    form_error($element, $message);
   }
 }
 
@@ -289,7 +456,8 @@ function combobox_typed(array $element, array $form_state) {
  * @param array $variables
  *   An associative array containing:
  *   - element: The element. Properties used: #id, #name, #combobox_text,
- *     #combobox_options (the #options, moved by combobox_process()),
+ *     #combobox_options and #combobox_rows (from combobox_process()),
+ *     #combobox_columns,
  *     #combobox_style, #select_on_entry, #size, #maxlength, #placeholder,
  *     #attributes.
  *
@@ -324,12 +492,965 @@ function theme_combobox(array $variables) {
     $element['#attributes']['data-combobox-select'] = '1';
   }
 
-  $options = '';
-  foreach ($element['#combobox_options'] as $label) {
-    $options .= '<option value="' . check_plain((string) $label) . '"></option>';
+  $rows = $element['#combobox_rows'];
+  if (array_filter($rows['cells'])) {
+    $element['#attributes']['data-combobox-columns'] = json_encode(combobox_column_settings($element['#combobox_columns']));
   }
+  $links = isset($element['#combobox_links']) ? $element['#combobox_links'] : array();
+  if ($links) {
+    $element['#attributes']['data-combobox-options'] = $links['options'];
+  }
+  $options = combobox_option_tags($rows, $links);
 
   $input = '<input' . backdrop_attributes($element['#attributes']) . ' />';
   $datalist = '<datalist id="' . check_plain($list_id) . '">' . $options . '</datalist>';
   return '<span class="combobox">' . $input . $datalist . '</span>';
+}
+
+/**
+ * Returns the option tags that js/combobox.js reads the list from.
+ *
+ * @param array $rows
+ *   The return value of combobox_rows().
+ * @param array $links
+ *   (optional) The return value of combobox_field_links(). With it, each
+ *   option carries its key, and whether it may be edited.
+ *
+ * @return string
+ *   The HTML.
+ */
+function combobox_option_tags(array $rows, array $links = array()) {
+  $has_columns = (bool) array_filter($rows['cells']);
+  $options = '';
+  foreach ($rows['labels'] as $key => $label) {
+    $attributes = array('value' => $label);
+    if ($has_columns) {
+      $attributes['data-cells'] = json_encode(array_merge(array($rows['first'][$key]), $rows['cells'][$key]));
+    }
+    if ($links) {
+      $attributes['data-key'] = $key;
+      if (isset($links['editable'][$key])) {
+        $attributes['data-edit'] = '1';
+      }
+    }
+    $options .= '<option' . backdrop_attributes($attributes) . '></option>';
+  }
+  return $options;
+}
+
+/**
+ * Implements hook_field_widget_info().
+ */
+function combobox_field_widget_info() {
+  return array(
+    'combobox' => array(
+      'label' => t('Combobox'),
+      'field types' => array(
+        'list_integer',
+        'list_float',
+        'list_text',
+        'taxonomy_term_reference',
+        'entityreference',
+      ),
+      'settings' => array(
+        'size' => 30,
+        // Term reference fields only.
+        'allow_new' => 0,
+        // Entity reference fields only: fields shown as further columns.
+        'columns' => array(),
+        // References only: buttons beside the box.
+        'add_button' => 1,
+        'edit_button' => 1,
+      ),
+    ),
+  );
+}
+
+/**
+ * Implements hook_field_widget_settings_form().
+ */
+function combobox_field_widget_settings_form($field, $instance) {
+  $settings = $instance['widget']['settings'];
+  // One box, above anything other modules add to this page.
+  $form['combobox'] = array(
+    '#type' => 'fieldset',
+    '#title' => t('Combobox Settings'),
+    '#weight' => -4,
+    '#process' => array(
+      'combobox_field_settings_process',
+      'form_process_fieldset',
+      'ajax_process_form',
+    ),
+  );
+  $form['combobox']['size'] = array(
+    '#type' => 'number',
+    '#title' => t('Size of the box'),
+    '#description' => t('The width in characters. Every entry is sent with the page, so where there are thousands use an autocomplete widget instead.'),
+    '#default_value' => $settings['size'],
+    '#min' => 1,
+    '#max' => 255,
+    '#required' => TRUE,
+  );
+  if ($field['type'] == 'taxonomy_term_reference') {
+    $form['combobox']['allow_new'] = array(
+      '#type' => 'checkbox',
+      '#title' => t('Allow new terms'),
+      '#description' => t('A name not in the list is added to the vocabulary when the content is saved, by anyone who can edit this field.'),
+      '#default_value' => $settings['allow_new'],
+    );
+  }
+  $choices = combobox_field_column_choices($field);
+  if ($choices) {
+    $form['combobox']['columns'] = array(
+      '#type' => 'checkboxes',
+      '#title' => t('Extra columns'),
+      '#description' => t('Shown beside each entry in the list, and searched as well. Formatted as in the Default display of what is referred to, even where the field is hidden there. Everyone who can use this field sees them for the entries they may view.'),
+      '#options' => array_map('check_plain', $choices),
+      '#default_value' => array_intersect($settings['columns'], array_keys($choices)),
+      '#element_validate' => array('combobox_field_columns_validate'),
+    );
+  }
+  if (combobox_field_target($field)) {
+    $form['combobox']['add_button'] = array(
+      '#type' => 'checkbox',
+      '#title' => t('Show an Add button'),
+      '#description' => t('Opens the add form in a dialog, for people allowed to add an entry.'),
+      '#default_value' => $settings['add_button'],
+    );
+    $form['combobox']['edit_button'] = array(
+      '#type' => 'checkbox',
+      '#title' => t('Show an Edit button'),
+      '#description' => t('Opens the chosen entry in a dialog, for people allowed to edit it.'),
+      '#default_value' => $settings['edit_button'],
+    );
+  }
+  return $form;
+}
+
+/**
+ * Process callback: leaves the fieldset out of its settings' names.
+ *
+ * The settings are stored side by side, not under 'combobox'.
+ *
+ * @param array $element
+ *   The fieldset.
+ *
+ * @return array
+ *   The fieldset.
+ */
+function combobox_field_settings_process(array $element) {
+  array_pop($element['#parents']);
+  return $element;
+}
+
+/**
+ * Validation callback: keeps only the names of the ticked columns.
+ *
+ * @param array $element
+ *   The form element.
+ * @param array $form_state
+ *   The form state.
+ */
+function combobox_field_columns_validate(array $element, array &$form_state) {
+  form_set_value($element, array_keys(array_filter($element['#value'])), $form_state);
+}
+
+/**
+ * Implements hook_field_widget_form().
+ *
+ * One box holds one value; Field API repeats it for a field with several.
+ */
+function combobox_field_widget_form(&$form, &$form_state, $field, $instance, $langcode, $items, $delta, $element) {
+  $column = key($field['columns']);
+  $item = isset($items[$delta]) ? $items[$delta] : array();
+  $value = isset($item[$column]) ? (string) $item[$column] : '';
+  $list = combobox_field_list($field, $instance, $element['#entity_type'], $element['#entity']);
+
+  $element += $list + array(
+    '#type' => 'combobox',
+    '#size' => $instance['widget']['settings']['size'],
+    '#default_value' => $value,
+    '#value_callback' => 'combobox_field_value',
+  );
+  if ($list['#combobox_links']) {
+    $element['#field_suffix'] = combobox_field_buttons($list['#combobox_links'], $instance['label']);
+    $element['#attached']['library'][] = array('combobox', 'combobox.dialog');
+  }
+
+  if ($list['#combobox_style'] == 'combo') {
+    // The value is the text. A term not saved yet, as in a preview, has only
+    // its name.
+    $text = isset($list['#options'][$value]) ? $list['#options'][$value] : '';
+    if ($value === 'autocreate' && isset($item['name'])) {
+      $text = $item['name'];
+    }
+    $element['#default_value'] = $text;
+    $element['#element_validate'] = array(
+      'combobox_validate',
+      'combobox_field_term_validate',
+    );
+  }
+  return array($column => $element);
+}
+
+/**
+ * Returns a field's list as it stands now, as properties of its element.
+ *
+ * @param array $field
+ *   The field.
+ * @param array $instance
+ *   The field instance.
+ * @param string $entity_type
+ *   The type of the entity being edited.
+ * @param Entity|null $entity
+ *   The entity being edited, or NULL when setting a default value.
+ *
+ * @return array
+ *   Keyed array with '#options', '#combobox_columns', '#combobox_style' and
+ *   '#combobox_links'.
+ */
+function combobox_field_list(array $field, array $instance, $entity_type, $entity) {
+  $options = combobox_field_options($field, $instance, $entity_type, $entity);
+  $links = combobox_field_links($field, $instance, $entity_type, $entity, array_keys($options));
+  $columns = combobox_field_columns($field, $instance);
+  $headings = array();
+  if ($columns && $options) {
+    $headings[] = $field['settings']['target_type'] == 'node' ? t('Title') : t('Name');
+    // Entries of several types have their type as the second column.
+    if (is_array(reset($options))) {
+      $headings[] = t('Type');
+    }
+    foreach ($columns as $column) {
+      $headings[] = $column;
+    }
+    $cells = combobox_field_cells($field['settings']['target_type'], array_keys($options), array_keys($columns));
+    foreach ($options as $key => $option) {
+      $options[$key] = array_merge((array) $option, $cells[$key]);
+    }
+  }
+  $allow_new = $field['type'] == 'taxonomy_term_reference' && !empty($instance['widget']['settings']['allow_new']);
+  if ($allow_new) {
+    // Combo style works in text, so terms sharing a name must already be told
+    // apart.
+    $rows = combobox_rows($options);
+    $options = $rows['labels'];
+  }
+  return array(
+    '#options' => $options,
+    '#combobox_columns' => $headings,
+    '#combobox_style' => $allow_new ? 'combo' : 'list',
+    '#combobox_links' => $links,
+  );
+}
+
+/**
+ * Value callback: matches the text against the list as it stands now.
+ *
+ * A form with an "Add another" button is submitted from a cached copy, made
+ * before anything was added or renamed in the dialog. Matched against that old
+ * list, a new entry would be refused, taken for another that starts the same,
+ * or created a second time.
+ *
+ * @param array $element
+ *   The form element, whose list is brought up to date.
+ * @param mixed $input
+ *   The submitted text, or FALSE when the form is being built.
+ * @param array $form_state
+ *   The form state.
+ *
+ * @return mixed
+ *   The value, or NULL when building.
+ */
+function combobox_field_value(array &$element, $input = FALSE, array &$form_state = array()) {
+  if ($input !== FALSE && $input !== NULL) {
+    $field = field_widget_field($element, $form_state);
+    $instance = field_widget_instance($element, $form_state);
+    $list = combobox_field_list($field, $instance, $element['#entity_type'], $element['#entity']);
+    $element = $list + $element;
+  }
+  return combobox_value($element, $input, $form_state);
+}
+
+/**
+ * Returns a field's entries as combobox options.
+ *
+ * Entries that come in groups, such as references to several content types,
+ * get their group as a second column.
+ *
+ * @param array $field
+ *   The field.
+ * @param array $instance
+ *   The field instance.
+ * @param string $entity_type
+ *   The type of the entity being edited.
+ * @param Entity|null $entity
+ *   The entity being edited, or NULL when setting a default value.
+ *
+ * @return array
+ *   Options for the combobox element.
+ */
+function combobox_field_options(array $field, array $instance, $entity_type, $entity) {
+  $options = array();
+  $list = (array) module_invoke($field['module'], 'options_list', $field, $instance, $entity_type, $entity);
+  foreach ($list as $key => $label) {
+    if (is_array($label)) {
+      $group = combobox_field_plain_text($key);
+      foreach ($label as $group_key => $group_label) {
+        $text = combobox_field_plain_text($group_label);
+        $options[$group_key] = array($text, $group);
+      }
+    }
+    else {
+      $options[$key] = combobox_field_plain_text($label);
+    }
+  }
+  return $options;
+}
+
+/**
+ * Returns the fields that an entity reference can show as further columns.
+ *
+ * @param array $field
+ *   The reference field.
+ *
+ * @return array
+ *   Labels, as plain text, keyed by field name. Empty for any other field.
+ */
+function combobox_field_column_choices(array $field) {
+  if ($field['type'] != 'entityreference') {
+    return array();
+  }
+  $bundles = array();
+  // A View decides its own content, so offer the fields of every type.
+  if ($field['settings']['handler'] != 'views' && !empty($field['settings']['handler_settings']['target_bundles'])) {
+    $bundles = array_filter($field['settings']['handler_settings']['target_bundles']);
+  }
+
+  $choices = array();
+  foreach (field_info_instances($field['settings']['target_type']) as $bundle => $instances) {
+    if ($bundles && !in_array($bundle, $bundles)) {
+      continue;
+    }
+    uasort($instances, 'combobox_field_sort_instances');
+    foreach ($instances as $name => $instance) {
+      $info = field_info_field($name);
+      // None of these fits in a cell.
+      $is_unsuitable = in_array($info['type'], array(
+        'image',
+        'text_long',
+        'text_with_summary',
+      ));
+      if (!$is_unsuitable && !isset($choices[$name])) {
+        $choices[$name] = $instance['label'];
+      }
+    }
+  }
+  return $choices;
+}
+
+/**
+ * Sorting callback: puts field instances in the order of their form.
+ *
+ * @param array $a
+ *   A field instance.
+ * @param array $b
+ *   Another.
+ *
+ * @return int
+ *   Less than, equal to or greater than 0.
+ */
+function combobox_field_sort_instances(array $a, array $b) {
+  return $a['widget']['weight'] <=> $b['widget']['weight'];
+}
+
+/**
+ * Returns the further columns chosen for a field that still exist.
+ *
+ * @param array $field
+ *   The reference field.
+ * @param array $instance
+ *   The reference field's instance.
+ *
+ * @return array
+ *   Column settings for #combobox_columns, keyed by field name.
+ */
+function combobox_field_columns(array $field, array $instance) {
+  if (empty($instance['widget']['settings']['columns'])) {
+    return array();
+  }
+  $columns = array();
+  $chosen = array_flip($instance['widget']['settings']['columns']);
+  foreach (array_intersect_key(combobox_field_column_choices($field), $chosen) as $name => $label) {
+    $info = field_info_field($name);
+    $is_number = in_array($info['type'], array(
+      'number_integer',
+      'number_decimal',
+      'number_float',
+    ));
+    $columns[$name] = array(
+      'label' => $label,
+      'align' => $is_number ? 'right' : '',
+    );
+  }
+  return $columns;
+}
+
+/**
+ * Returns the text of some fields for each of some entities.
+ *
+ * @param string $type
+ *   The entity type.
+ * @param array $ids
+ *   The entity IDs.
+ * @param array $names
+ *   The field names.
+ *
+ * @return array
+ *   Lists of plain text in the order of $names, keyed by entity ID. Blank
+ *   where the user may not view the entity or the field.
+ */
+function combobox_field_cells($type, array $ids, array $names) {
+  // A field with several values asks for its list once for each box.
+  $cache = &backdrop_static(__FUNCTION__, array());
+  $cid = $type . ':' . implode(',', $names);
+  $cache += array($cid => array());
+  $missing = array_diff($ids, array_keys($cache[$cid]));
+  $entities = $missing ? entity_load_multiple($type, $missing) : array();
+  combobox_field_load_references($type, $entities, $names);
+  foreach ($entities as $id => $entity) {
+    $cells = array();
+    $is_viewable = combobox_field_viewable($type, $entity);
+    foreach ($names as $name) {
+      $cells[] = $is_viewable ? combobox_field_cell($type, $entity, $name) : '';
+    }
+    $cache[$cid][$id] = $cells;
+  }
+  return array_intersect_key($cache[$cid], array_flip($ids)) + array_fill_keys($ids, array_fill(0, count($names), ''));
+}
+
+/**
+ * Loads everything that some reference fields refer to, all at once.
+ *
+ * Otherwise each would be loaded on its own as its cell is formatted, which
+ * takes seconds for a few hundred entries.
+ *
+ * @param string $type
+ *   The entity type.
+ * @param array $entities
+ *   The entities whose fields are about to be shown.
+ * @param array $names
+ *   The field names.
+ */
+function combobox_field_load_references($type, array $entities, array $names) {
+  foreach ($names as $name) {
+    $field = field_info_field($name);
+    if ($field['type'] == 'entityreference') {
+      $target = $field['settings']['target_type'];
+    }
+    elseif ($field['type'] == 'taxonomy_term_reference') {
+      $target = 'taxonomy_term';
+    }
+    else {
+      continue;
+    }
+    $ids = array();
+    $column = key($field['columns']);
+    foreach ($entities as $entity) {
+      foreach (field_get_items($type, $entity, $name) ?: array() as $item) {
+        $ids[$item[$column]] = $item[$column];
+      }
+    }
+    if ($ids) {
+      entity_load_multiple($target, $ids);
+    }
+  }
+}
+
+/**
+ * Checks whether the user may view an entity that a field offers.
+ *
+ * Core lists the names of custom entities without asking.
+ *
+ * @param string $type
+ *   The entity type.
+ * @param Entity $entity
+ *   The entity.
+ *
+ * @return bool
+ *   TRUE if the user may view it.
+ */
+function combobox_field_viewable($type, Entity $entity) {
+  if (!$entity->access('view')) {
+    return FALSE;
+  }
+  // The base class allows everything. A custom entity type usually states its
+  // rule as a callback instead, which only Entity Plus reads.
+  $info = entity_get_info($type);
+  if (function_exists('entity_plus_access') && !empty($info['access callback'])) {
+    return (bool) entity_plus_access('view', $type, $entity);
+  }
+  return TRUE;
+}
+
+/**
+ * Returns the text of one field of an entity, as its Default display shows it.
+ *
+ * @param string $type
+ *   The entity type.
+ * @param Entity $entity
+ *   The entity.
+ * @param string $name
+ *   The field's name.
+ *
+ * @return string
+ *   Plain text, with a comma between values, cut to fit a cell.
+ */
+function combobox_field_cell($type, Entity $entity, $name) {
+  $field = field_info_field($name);
+  $instance = field_info_instance($type, $name, $entity->bundle());
+  if (!$instance || !field_get_items($type, $entity, $name) || !field_access('view', $field, $type, $entity)) {
+    return '';
+  }
+  // The site's own choice of formatter, as it may be there to mask the value.
+  $display = isset($instance['display']['default']) ? $instance['display']['default'] : array();
+  if (isset($display['type']) && $display['type'] == 'hidden') {
+    $display = array();
+  }
+  $display['label'] = 'hidden';
+  $output = field_view_field($type, $entity, $name, $display);
+  $values = array();
+  foreach (element_children($output) as $delta) {
+    $text = combobox_field_plain_text(render($output[$delta]));
+    $values[] = preg_replace('/\s+/u', ' ', $text);
+  }
+  return truncate_utf8(implode(', ', array_filter($values, 'strlen')), 60, TRUE, TRUE);
+}
+
+/**
+ * Turns an option label into plain text, as core's select list does.
+ *
+ * @param string $label
+ *   The label, which may hold HTML.
+ *
+ * @return string
+ *   Plain text, to be escaped on output.
+ */
+function combobox_field_plain_text($label) {
+  return trim(decode_entities(strip_tags((string) $label)));
+}
+
+/**
+ * Validation callback: turns a term's name into a term reference value.
+ *
+ * A name not in the list becomes an 'autocreate' item, which core's taxonomy
+ * module saves as a new term along with the content.
+ *
+ * @param array $element
+ *   The form element.
+ * @param array $form_state
+ *   The form state.
+ */
+function combobox_field_term_validate(array $element, array &$form_state) {
+  $name = (string) $element['#value'];
+  if ($name === '' || form_get_error($element)) {
+    return;
+  }
+
+  $tid = array_search($name, $element['#combobox_options'], TRUE);
+  if ($tid !== FALSE) {
+    form_set_value($element, (string) $tid, $form_state);
+    return;
+  }
+
+  // The same new name in an earlier box: that one creates the term.
+  $row_parents = array_slice($element['#parents'], 0, -1);
+  $delta = array_pop($row_parents);
+  $column = end($element['#parents']);
+  $rows = (array) backdrop_array_get_nested_value($form_state['input'], $row_parents);
+  foreach ($rows as $row_delta => $row) {
+    $earlier = isset($row[$column]) && is_scalar($row[$column]) ? trim((string) $row[$column]) : '';
+    if (is_numeric($row_delta) && $row_delta < $delta && mb_strtolower($earlier) === mb_strtolower($name)) {
+      form_set_value($element, '', $form_state);
+      return;
+    }
+  }
+
+  $field = field_widget_field($element, $form_state);
+  $tree = reset($field['settings']['allowed_values']);
+  $item = array(
+    $column => 'autocreate',
+    'name' => $name,
+    'vocabulary' => $tree['vocabulary'],
+    'langcode' => LANGUAGE_NONE,
+    // A field limited to one branch would not list a term made outside it.
+    'parent' => array((int) $tree['parent']),
+  );
+  // The term's details belong beside the ID, keeping what is there already,
+  // such as the weight of a row that has been dragged.
+  $parents = array_slice($element['#parents'], 0, -1);
+  $values = (array) backdrop_array_get_nested_value($form_state['values'], $parents);
+  form_set_value(array('#parents' => $parents), $item + $values, $form_state);
+}
+
+/**
+ * Implements hook_field_widget_error().
+ */
+function combobox_field_widget_error($element, $error, $form, &$form_state) {
+  // The widget is one level down, under the name of the field's column.
+  foreach (element_children($element) as $key) {
+    if (isset($element[$key]['#type']) && $element[$key]['#type'] == 'combobox') {
+      $element = $element[$key];
+      break;
+    }
+  }
+  form_error($element, $error['message']);
+}
+
+/**
+ * Returns what a field refers to, if its entries can be added and edited.
+ *
+ * @param array $field
+ *   The field.
+ *
+ * @return array|null
+ *   Keyed array with 'type' (node or taxonomy_term), 'bundles' and 'parent'
+ *   (the term new terms belong under, or 0), or NULL for any other field.
+ */
+function combobox_field_target(array $field) {
+  if ($field['type'] == 'taxonomy_term_reference') {
+    $tree = reset($field['settings']['allowed_values']);
+    return array(
+      'type' => 'taxonomy_term',
+      'bundles' => array($tree['vocabulary']),
+      'parent' => (int) $tree['parent'],
+    );
+  }
+  if ($field['type'] == 'entityreference') {
+    $type = $field['settings']['target_type'];
+    $info = entity_get_info($type);
+    if (in_array($type, array('node', 'taxonomy_term')) && $info) {
+      $bundles = array();
+      // A View decides its own content, so there is no telling what to add.
+      if ($field['settings']['handler'] != 'views') {
+        $settings = $field['settings']['handler_settings'];
+        $bundles = !empty($settings['target_bundles']) ? array_filter($settings['target_bundles']) : array();
+        $bundles = $bundles ? array_values($bundles) : array_keys($info['bundles']);
+      }
+      return array('type' => $type, 'bundles' => $bundles, 'parent' => 0);
+    }
+  }
+  return NULL;
+}
+
+/**
+ * Returns the addresses behind a field's Add and Edit buttons.
+ *
+ * @param array $field
+ *   The field.
+ * @param array $instance
+ *   The field instance.
+ * @param string $entity_type
+ *   The type of the entity being edited.
+ * @param Entity|null $entity
+ *   The entity being edited, or NULL when setting a default value.
+ * @param array $keys
+ *   The IDs the field offers.
+ *
+ * @return array
+ *   Empty if the user can use neither button. Otherwise a keyed array:
+ *   - add: the address of the add form, or ''.
+ *   - edit: the address of the edit form with __id__ for the ID, or ''.
+ *   - editable: the IDs the user may edit, as keys.
+ *   - options: the address that returns the field's current list.
+ */
+function combobox_field_links(array $field, array $instance, $entity_type, $entity, array $keys) {
+  $settings = $instance['widget']['settings'];
+  $target = $entity ? combobox_field_target($field) : NULL;
+  if (!$target) {
+    return array();
+  }
+
+  $links = array('add' => '', 'edit' => '', 'editable' => array());
+  $query = array('combobox_dialog' => $target['type']);
+  if ($settings['add_button']) {
+    $paths = combobox_dialog_add_paths($target['type'], $target['bundles']);
+    if (count($paths) == 1) {
+      if ($target['parent']) {
+        $query['combobox_parent'] = $target['parent'];
+      }
+      $links['add'] = url(key($paths), array('query' => $query));
+    }
+    elseif ($paths) {
+      $links['add'] = url('combobox/dialog/add', array(
+        'query' => $query + array('bundles' => implode(',', $target['bundles'])),
+      ));
+    }
+  }
+  if ($settings['edit_button']) {
+    $links['editable'] = combobox_field_editable($target, $keys);
+    $path = $target['type'] == 'node' ? 'node/__id__/edit' : 'taxonomy/term/__id__/edit';
+    // A list with nothing in it to edit yet may gain an entry from Add.
+    if ($links['editable'] || $links['add']) {
+      $links['edit'] = url($path, array('query' => array('combobox_dialog' => $target['type'])));
+    }
+  }
+  if (!$links['add'] && !$links['edit']) {
+    return array();
+  }
+
+  list($id) = entity_extract_ids($entity_type, $entity);
+  $context = implode(':', array(
+    $field['field_name'],
+    $entity_type,
+    $instance['bundle'],
+    (string) $id,
+  ));
+  $links['options'] = url('combobox/options', array('query' => array(
+    'context' => $context,
+    'token' => backdrop_get_token('combobox:' . $context),
+  )));
+  return $links;
+}
+
+/**
+ * Returns the add forms a user may open for some bundles.
+ *
+ * @param string $type
+ *   The entity type: node or taxonomy_term.
+ * @param array $bundles
+ *   Content types or vocabularies.
+ *
+ * @return array
+ *   Bundle labels keyed by the path of the add form.
+ */
+function combobox_dialog_add_paths($type, array $bundles) {
+  $info = entity_get_info($type);
+  $paths = array();
+  foreach ($bundles as $bundle) {
+    if (!isset($info['bundles'][$bundle])) {
+      continue;
+    }
+    if ($type == 'node' && node_access('create', $bundle)) {
+      $path = 'node/add/' . str_replace('_', '-', $bundle);
+    }
+    elseif ($type == 'taxonomy_term' && TaxonomyTerm::createAccess($bundle)) {
+      $path = 'admin/structure/taxonomy/' . $bundle . '/add';
+    }
+    else {
+      continue;
+    }
+    $paths[$path] = $info['bundles'][$bundle]['label'];
+  }
+  return $paths;
+}
+
+/**
+ * Returns which of some entries the user may edit.
+ *
+ * @param array $target
+ *   The return value of combobox_field_target().
+ * @param array $keys
+ *   Entity IDs.
+ *
+ * @return array
+ *   The IDs that may be edited, as keys.
+ */
+function combobox_field_editable(array $target, array $keys) {
+  // Ask once where one permission covers them all.
+  $all = $target['type'] == 'node' ? 'bypass node access' : 'administer taxonomy';
+  if (user_access($all)) {
+    return array_flip($keys);
+  }
+  if ($target['type'] == 'taxonomy_term' && count($target['bundles']) == 1) {
+    return user_access('edit terms in ' . reset($target['bundles'])) ? array_flip($keys) : array();
+  }
+
+  $editable = array();
+  foreach ($keys ? entity_load_multiple($target['type'], $keys) : array() as $id => $entity) {
+    if ($entity->access('update')) {
+      $editable[$id] = TRUE;
+    }
+  }
+  return $editable;
+}
+
+/**
+ * Returns the Add and Edit buttons that follow a box.
+ *
+ * They do nothing without JavaScript, so the script reveals them.
+ *
+ * @param array $links
+ *   The return value of combobox_field_links().
+ * @param string $label
+ *   The field's label, as plain text.
+ *
+ * @return string
+ *   The HTML.
+ */
+function combobox_field_buttons(array $links, $label) {
+  $args = array('@field' => $label);
+  $buttons = array(
+    'add' => array(t('Add to @field', $args), 'plus'),
+    'edit' => array(t('Edit the chosen entry in @field', $args), 'pencil'),
+  );
+  $output = '';
+  foreach ($buttons as $name => $button) {
+    if ($links[$name]) {
+      $output .= '<button' . backdrop_attributes(array(
+        'type' => 'button',
+        'class' => array('combobox-button', 'combobox-' . $name),
+        'data-url' => $links[$name],
+        // Already escaped by t(), and escaped again as an attribute.
+        'title' => decode_entities($button[0]),
+        'aria-label' => decode_entities($button[0]),
+        'aria-haspopup' => 'dialog',
+        'hidden' => 'hidden',
+      )) . '>' . icon($button[1]) . '</button>';
+    }
+  }
+  return $output . '<span class="combobox-note" role="status"></span>';
+}
+
+/**
+ * Returns the entity type being added or edited in a combobox's dialog.
+ *
+ * @return string|null
+ *   'node' or 'taxonomy_term', or NULL when this page is not in a dialog.
+ */
+function combobox_dialog_type() {
+  $type = isset($_GET['combobox_dialog']) ? $_GET['combobox_dialog'] : '';
+  return in_array($type, array('node', 'taxonomy_term'), TRUE) ? $type : NULL;
+}
+
+/**
+ * Implements hook_init().
+ */
+function combobox_init() {
+  // Only the form belongs in the dialog, not the site's header and blocks.
+  if (combobox_dialog_type() && module_exists('layout')) {
+    layout_suppress(TRUE);
+  }
+}
+
+/**
+ * Implements hook_page_delivery_callback_alter().
+ */
+function combobox_page_delivery_callback_alter(&$callback) {
+  if ($callback == 'backdrop_deliver_html_page' && combobox_dialog_type()) {
+    $callback = 'combobox_dialog_deliver';
+  }
+}
+
+/**
+ * Delivery callback: marks a page as one of the dialog's.
+ *
+ * js/combobox.dialog.js looks for the wrapper. A page without it means the user
+ * has followed a link out of the form.
+ *
+ * @param mixed $result
+ *   The page callback's result.
+ */
+function combobox_dialog_deliver($result) {
+  backdrop_add_http_header('X-Frame-Options', 'SAMEORIGIN');
+  backdrop_add_library('combobox', 'combobox.dialog');
+  if (function_exists('admin_bar_suppress')) {
+    admin_bar_suppress();
+  }
+  if (isset($result) && !is_int($result)) {
+    $attributes = array(
+      'class' => array('combobox-dialog-page'),
+      'data-title' => decode_entities(strip_tags(backdrop_get_title())),
+    );
+    if (current_path() == 'combobox/dialog/saved' && isset($_GET['id'])) {
+      $attributes['data-saved'] = (int) $_GET['id'];
+    }
+    // Rendered first, as a form may set messages while it is built.
+    $content = render($result);
+    $result = '<div' . backdrop_attributes($attributes) . '>' . theme('status_messages') . $content . '</div>';
+  }
+  backdrop_deliver_html_page($result);
+}
+
+/**
+ * Remembers what was saved while handling a dialog's form.
+ *
+ * @param string $type
+ *   (optional) The type of an entity that has just been saved.
+ * @param int $id
+ *   (optional) Its ID.
+ *
+ * @return int|null
+ *   The ID of the last entity saved of the type the dialog is for.
+ */
+function combobox_dialog_saved($type = NULL, $id = NULL) {
+  $saved = &backdrop_static(__FUNCTION__);
+  // The last one wins: anything saved along with the entity finishes first.
+  if ($type && $type === combobox_dialog_type()) {
+    $saved = $id;
+  }
+  return $saved;
+}
+
+/**
+ * Implements hook_entity_insert().
+ */
+function combobox_entity_insert($entity, $type) {
+  combobox_dialog_saved($type, $entity->id());
+}
+
+/**
+ * Implements hook_entity_update().
+ */
+function combobox_entity_update($entity, $type) {
+  backdrop_static_reset('combobox_field_cells');
+  combobox_dialog_saved($type, $entity->id());
+}
+
+/**
+ * Implements hook_backdrop_goto_alter().
+ */
+function combobox_backdrop_goto_alter(&$path, &$options, &$http_response_code) {
+  $type = combobox_dialog_type();
+  if (!$type || url_is_external($path)) {
+    return;
+  }
+  $query = array('combobox_dialog' => $type);
+  $saved = combobox_dialog_saved();
+  if ($saved) {
+    $path = 'combobox/dialog/saved';
+    $options = array('query' => $query + array('id' => $saved));
+  }
+  else {
+    $options['query'] = $query + (isset($options['query']) ? $options['query'] : array());
+  }
+}
+
+/**
+ * Implements hook_form_alter().
+ */
+function combobox_form_alter(&$form, &$form_state, $form_id) {
+  $type = combobox_dialog_type();
+  $is_term = $form_id == 'taxonomy_form_term';
+  if (!$type || !($is_term || substr($form_id, -10) == '_node_form')) {
+    return;
+  }
+
+  // These lead away from the form, and the dialog has its own way out.
+  foreach (array('preview', 'delete', 'cancel') as $action) {
+    if (isset($form['actions'][$action])) {
+      $form['actions'][$action]['#access'] = FALSE;
+    }
+  }
+
+  // Start a new entry with the text that was not in the list.
+  $name = isset($_GET['combobox_name']) && is_string($_GET['combobox_name']) ? $_GET['combobox_name'] : '';
+  $key = $is_term ? 'name' : 'title';
+  if ($name !== '' && isset($form[$key]) && empty($form[$key]['#default_value'])) {
+    $form[$key]['#default_value'] = truncate_utf8($name, 255);
+  }
+  // A field limited to one branch does not list a term made outside it.
+  $parent = isset($_GET['combobox_parent']) && is_scalar($_GET['combobox_parent']) ? (int) $_GET['combobox_parent'] : 0;
+  if ($is_term && empty($form['#term']['tid']) && isset($form['relations']['parent']['#options'][$parent])) {
+    $form['relations']['parent']['#default_value'] = array($parent);
+  }
 }

@@ -19,7 +19,7 @@ function combobox_example_menu() {
 }
 
 /**
- * Form builder: one combobox of each style, plus a long list.
+ * Form builder: one combobox of each style, a long list and several columns.
  *
  * @param array $form
  *   The form.
@@ -65,6 +65,24 @@ function combobox_example_form(array $form, array &$form_state) {
     '#options' => backdrop_map_assoc($years),
     '#size' => 8,
   );
+  $form['customer'] = array(
+    '#type' => 'combobox',
+    '#title' => t('Customer (several columns)'),
+    '#description' => t('Type a name, an account number or a town. The value is the option key.'),
+    '#combobox_columns' => array(
+      t('Name'),
+      t('Account'),
+      t('Town'),
+      array('label' => t('Balance'), 'align' => 'right'),
+    ),
+    '#options' => array(
+      3 => array('Brightside Signs & Print', 'B-1003', 'Rotherham', '120.00'),
+      7 => array('Dearne Valley Plumbing', 'B-1007', 'Barnsley', '0.00'),
+      14 => array('Greenwood Lettings', 'B-1014', 'Sheffield', '1,450.50'),
+      21 => array('John Smith', 'C-1021', 'Doncaster', '35.00'),
+      22 => array('John Smith', 'C-1022', 'Wakefield', '0.00'),
+    ),
+  );
   combobox_example_cascade($form, $form_state);
 
   $form['submit'] = array(
@@ -77,8 +95,7 @@ function combobox_example_form(array $form, array &$form_state) {
 /**
  * Adds the cascade demo: Year, then Month for that year, then the weeks.
  *
- * Each choice rebuilds what follows it through #ajax, the way a VFP form
- * requeries the next combo in InteractiveChange. When a box changes, what
+ * Each choice rebuilds what follows it through #ajax. When a box changes, what
  * follows is cleared, so a month from the old year never lingers. The weeks
  * (at most five Fridays) are a plain row of links, each filtering the page
  * by that date through the query string.
@@ -233,7 +250,8 @@ function combobox_example_cascade_ajax(array $form, array $form_state) {
  *   The form state.
  */
 function combobox_example_form_submit(array $form, array &$form_state) {
-  foreach (array('greeting', 'town', 'year', 'c_year', 'c_month') as $key) {
+  $names = array('greeting', 'town', 'year', 'customer', 'c_year', 'c_month');
+  foreach ($names as $key) {
     // Brackets rather than quotes, which would be escaped in the page.
     backdrop_set_message(t('@key = [@value]', array(
       '@key' => $key,

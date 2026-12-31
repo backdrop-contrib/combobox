@@ -5,6 +5,7 @@
 .combobox {
   position: relative;
   display: inline-block;
+  max-width: 100%;
 }
 /* A separate button at the right-hand end, divided from the text, so the box
    reads as one to type in with a list attached, not as a select list. */
@@ -43,25 +44,140 @@
 .combobox-toggle:hover::before {
   background: HighlightText;
 }
-.combobox-listbox {
+.combobox-popup {
   position: absolute;
   z-index: 100;
   top: 100%;
   left: 0;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: max-content;
   min-width: 100%;
+  max-width: 95vw;
   max-height: 16em;
-  overflow-y: auto;
-  margin: 3px 0 0;
-  padding: 0.3em 0;
-  list-style: none;
+  margin-top: 3px;
+  overflow: hidden;
   background: Field;
   color: FieldText;
   border: 1px solid GrayText;
   border-radius: 6px;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
 }
-.combobox-listbox[hidden] {
+.combobox-listbox {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0.3em 0;
+  list-style: none;
+}
+.combobox-popup[hidden],
+.combobox-listbox[hidden],
+.combobox-grip[hidden] {
   display: none;
+}
+/* Several columns: the list is a grid and each row lines up with it. */
+.combobox-columns {
+  display: grid;
+  align-content: start;
+  column-gap: 1.5em;
+}
+.combobox-columns > li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+.combobox-cell {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.combobox-cell-right {
+  text-align: right;
+}
+.combobox-cell-center {
+  text-align: center;
+}
+.combobox-has-headings {
+  padding-top: 0;
+  scroll-padding-top: 2.4em;
+}
+.combobox-headings {
+  position: sticky;
+  top: 0;
+  margin: 0;
+  padding: 0.35em 0.8em;
+  background: ButtonFace;
+  color: ButtonText;
+  border-bottom: 1px solid GrayText;
+  font-weight: bold;
+}
+/* Drag to resize the list. */
+.combobox-grip {
+  flex: none;
+  align-self: flex-end;
+  width: 16px;
+  height: 14px;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+.combobox-grip::before {
+  content: "";
+  display: block;
+  width: 7px;
+  height: 7px;
+  margin: 2px 0 0 4px;
+  border: solid GrayText;
+  border-width: 0 2px 2px 0;
+}
+/* While an #ajax request runs, core puts its throbber and "Please wait..."
+   inside the box, which would widen it and push its neighbours about. Show a
+   spinner over the arrow instead, and only when the wait is long enough to
+   notice. */
+.combobox .ajax-progress-throbber {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  bottom: 1px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2em;
+  padding: 0;
+  border-left: 1px solid GrayText;
+  background: ButtonFace;
+  opacity: 0;
+  pointer-events: none;
+  animation: combobox-busy 0s 0.5s forwards;
+}
+.combobox .ajax-progress-throbber .throbber {
+  display: block;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: none;
+  border: 2px solid GrayText;
+  border-top-color: ButtonFace;
+  border-radius: 50%;
+  animation: combobox-spin 0.8s linear infinite;
+}
+.combobox .ajax-progress-throbber .message {
+  display: none;
+}
+@keyframes combobox-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes combobox-busy {
+  to {
+    opacity: 1;
+  }
 }
 .combobox-listbox [role="option"] {
   margin: 0;

@@ -1,0 +1,86 @@
+/**
+ * @file
+ * The Add and Edit buttons beside a combobox field, and their dialog.
+ */
+.combobox-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 2.2em;
+  height: 2.2em;
+  min-width: 24px;
+  min-height: 24px;
+  margin: 0 0 0 0.25em;
+  padding: 0;
+  vertical-align: middle;
+  background: ButtonFace;
+  color: ButtonText;
+  border: 1px solid GrayText;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.combobox-button[hidden] {
+  display: none;
+}
+.combobox-button:hover {
+  background: Highlight;
+  color: HighlightText;
+}
+.combobox-button svg {
+  width: 1.2em;
+  height: 1.2em;
+  fill: currentColor;
+}
+.combobox-note:not(:empty) {
+  display: block;
+  margin-top: 0.4em;
+}
+.combobox-dialog {
+  box-sizing: border-box;
+  width: min(60rem, 96vw);
+  max-width: none;
+  height: 92vh;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  background: Canvas;
+  color: CanvasText;
+  border: 1px solid GrayText;
+  border-radius: 6px;
+}
+.combobox-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.combobox-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.5);
+}
+.combobox-dialog-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1em;
+  padding: 0.6em 1em;
+  border-bottom: 1px solid GrayText;
+}
+.combobox-dialog-header h2 {
+  margin: 0;
+  font-size: 1.2em;
+}
+.combobox-dialog-close {
+  flex: none;
+  margin: 0;
+}
+.combobox-dialog iframe {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+}
+/* The form's own page, inside the dialog. */
+.combobox-dialog-page {
+  padding: 1em;
+}

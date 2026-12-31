@@ -2,7 +2,7 @@
  * @file
  * Keyboard-first behaviour for the combobox form element.
  *
- * Keys, after Visual FoxPro and Windows:
+ * Keys, as in Windows:
  * - typing narrows the list to entries starting with what is typed and
  *   highlights the first;
  * - Down / Up move the highlight (Down opens the list);
@@ -22,18 +22,21 @@
    * Returns the single option some typed text can mean, or null.
    *
    * An exact match wins outright, then a unique case-insensitive match, then
-   * a unique prefix match. Ambiguity is never guessed at. Must stay in step
-   * with combobox_match() in combobox.module.
+   * a unique prefix match; failing any of those, the other columns. Ambiguity
+   * is never guessed at. Must stay in step with combobox_match() in
+   * combobox.module.
    *
    * @param {string[]} all
    *   The option labels.
    * @param {string} typed
    *   What was typed, trimmed.
+   * @param {string[][]} [cells]
+   *   The further columns to search, one list for each option.
    *
    * @return {string|null}
    *   The option meant, or null.
    */
-  Backdrop.combobox.uniqueOption = function uniqueOption(all, typed) {
+  Backdrop.combobox.uniqueOption = function uniqueOption(all, typed, cells) {
     const lower = typed.toLowerCase();
 
     function isExact(option) {
@@ -48,10 +51,20 @@
       return lower !== '' && option.toLowerCase().indexOf(lower) === 0;
     }
 
+    function hasSameCell(option, i) {
+      return lower !== '' && !!cells && cells[i].some(isSameIgnoringCase);
+    }
+
+    function hasPrefixedCell(option, i) {
+      return !!cells && cells[i].some(isPrefixed);
+    }
+
     const groups = [
       all.filter(isExact),
       all.filter(isSameIgnoringCase),
-      all.filter(isPrefixed)
+      all.filter(isPrefixed),
+      all.filter(hasSameCell),
+      all.filter(hasPrefixedCell)
     ];
     for (let i = 0; i < groups.length; i++) {
       if (groups[i].length === 1) {
@@ -65,10 +78,31 @@
   };
 
   /**
+   * Runs a function when one of the module's own buttons is pressed.
+   *
+   * Nothing else gets to see the click. Core's token browser (token.js) takes
+   * every button on the page for one of its own, and replaces its content with
+   * "Expand" or "Collapse".
+   *
+   * @param {HTMLButtonElement} button
+   *   The button.
+   * @param {Function} handler
+   *   Called with the click event.
+   */
+  Backdrop.combobox.onPress = function onPress(button, handler) {
+    function onClick(event) {
+      event.stopImmediatePropagation();
+      handler(event);
+    }
+
+    button.addEventListener('click', onClick, true);
+  };
+
+  /**
    * Sets up one combobox input; called by jQuery with the input as `this`.
    */
   function initBox() {
-    new Backdrop.combobox.Box(this);
+    $(this).data('combobox', new Backdrop.combobox.Box(this));
     const focus = Backdrop.combobox.focus;
     const lost = !document.activeElement || document.activeElement === document.body;
     if (lost && focus && focus.name === this.name && Date.now() - focus.time < 5000) {
@@ -87,6 +121,59 @@
     if (event.target.classList && event.target.classList.contains('combobox-input')) {
       Backdrop.combobox.focus = {name: event.target.name, time: Date.now()};
     }
+  }
+
+  /**
+   * Returns the ID of the entry an option element stands for.
+   *
+   * @param {HTMLOptionElement} option
+   *   The option.
+   *
+   * @return {string|null}
+   *   The ID, or null where the list does not carry any.
+   */
+  function optionKey(option) {
+    return option.getAttribute('data-key');
+  }
+
+  /**
+   * Returns whether the user may edit the entry an option element stands for.
+   *
+   * @param {HTMLOptionElement} option
+   *   The option.
+   *
+   * @return {boolean}
+   *   True if they may.
+   */
+  function optionEditable(option) {
+    return option.hasAttribute('data-edit');
+  }
+
+  /**
+   * Returns an option element's columns: the first, then any others.
+   *
+   * @param {HTMLOptionElement} option
+   *   The option.
+   *
+   * @return {string[]}
+   *   The columns.
+   */
+  function optionCells(option) {
+    const cells = option.getAttribute('data-cells');
+    return cells ? JSON.parse(cells) : [option.value];
+  }
+
+  /**
+   * Returns all but the first column.
+   *
+   * @param {string[]} row
+   *   The columns.
+   *
+   * @return {string[]}
+   *   The other columns.
+   */
+  function otherCells(row) {
+    return row.slice(1);
   }
 
   /**
@@ -139,21 +226,34 @@
   Backdrop.combobox.Box = function Box(input) {
     const datalist = document.getElementById(input.getAttribute('list'));
     this.input = input;
-    this.options = datalist ? Array.from(datalist.querySelectorAll('option'), optionValue) : [];
+    this.readOptions(datalist ? datalist.querySelectorAll('option') : []);
+    // Indexes into this.options of the entries listed, and their elements.
     this.shown = [];
+    this.items = [];
     this.active = -1;
+    this.resized = false;
     // The value last announced with a 'change' event.
     this.announced = input.value;
 
     // Our list replaces the browser's datalist popup.
     input.removeAttribute('list');
 
+    // The popup is a frame round the list, so that its rounded corners clip the
+    // list's scrollbar and the resize grip has somewhere to sit.
+    this.popup = document.createElement('span');
+    this.popup.className = 'combobox-popup';
+    this.popup.hidden = true;
     this.listbox = document.createElement('ul');
     this.listbox.id = input.id + '-listbox';
     this.listbox.className = 'combobox-listbox';
     this.listbox.setAttribute('role', 'listbox');
     this.listbox.hidden = true;
-    input.parentNode.appendChild(this.listbox);
+    this.grip = document.createElement('span');
+    this.grip.className = 'combobox-grip';
+    this.grip.setAttribute('aria-hidden', 'true');
+    this.popup.appendChild(this.listbox);
+    this.popup.appendChild(this.grip);
+    input.parentNode.appendChild(this.popup);
     input.setAttribute('aria-controls', this.listbox.id);
 
     // Screen readers name the list after the box's own label.
@@ -167,7 +267,7 @@
     }
 
     // The drop-down arrow, for the mouse: opens the whole list, as a select
-    // does. Not a Tab stop (as in VFP), so the keyboard path is unchanged,
+    // does. Not a Tab stop, so the keyboard path is unchanged,
     // and it does not take focus from the box when pressed.
     this.toggle = document.createElement('button');
     this.toggle.type = 'button';
@@ -175,7 +275,7 @@
     this.toggle.tabIndex = -1;
     this.toggle.setAttribute('aria-label', Backdrop.t('Show list'));
     this.toggle.setAttribute('aria-controls', this.listbox.id);
-    input.parentNode.insertBefore(this.toggle, this.listbox);
+    input.parentNode.insertBefore(this.toggle, this.popup);
     input.parentNode.classList.add('combobox-has-toggle');
 
     const box = this;
@@ -237,6 +337,32 @@
       }
     }
 
+    // Dragging the grip resizes the popup. Height is a maximum, so a list
+    // narrowed by typing still shrinks to fit.
+    function onGripDown(event) {
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const startWidth = box.popup.offsetWidth;
+      const startHeight = box.popup.offsetHeight;
+
+      function onGripMove(moveEvent) {
+        box.popup.style.width = Math.max(input.offsetWidth, startWidth + moveEvent.clientX - startX) + 'px';
+        box.popup.style.maxHeight = Math.max(80, startHeight + moveEvent.clientY - startY) + 'px';
+      }
+
+      function onGripUp() {
+        box.grip.removeEventListener('pointermove', onGripMove);
+        box.grip.removeEventListener('pointerup', onGripUp);
+        box.grip.removeEventListener('pointercancel', onGripUp);
+      }
+
+      box.resized = true;
+      box.grip.setPointerCapture(event.pointerId);
+      box.grip.addEventListener('pointermove', onGripMove);
+      box.grip.addEventListener('pointerup', onGripUp);
+      box.grip.addEventListener('pointercancel', onGripUp);
+    }
+
     function onListClick(event) {
       const item = event.target.closest('[role="option"]');
       if (item) {
@@ -254,25 +380,62 @@
     input.addEventListener('input', onInput);
     input.addEventListener('keydown', onKeydown);
     input.addEventListener('blur', onBlur);
-    this.listbox.addEventListener('mousedown', keepFocus);
+    this.popup.addEventListener('mousedown', keepFocus);
+    this.grip.addEventListener('pointerdown', onGripDown);
     this.listbox.addEventListener('click', onListClick);
     this.toggle.addEventListener('mousedown', keepFocus);
-    this.toggle.addEventListener('click', onToggleClick);
+    Backdrop.combobox.onPress(this.toggle, onToggleClick);
   };
 
   Backdrop.combobox.Box.prototype = {
 
     /**
+     * Reads the entries from option elements.
+     *
+     * @param {NodeList|Array} options
+     *   The option elements.
+     */
+    readOptions: function readOptions(options) {
+      const input = this.input;
+      this.options = Array.from(options, optionValue);
+      this.rows = Array.from(options, optionCells);
+      this.keys = Array.from(options, optionKey);
+      this.editable = Array.from(options, optionEditable);
+      // Column settings, or null for a plain list.
+      this.columns = input.hasAttribute('data-combobox-columns') ? JSON.parse(input.getAttribute('data-combobox-columns')) : null;
+      this.count = 0;
+      // In combo style only the text itself is matched, as on the server.
+      const isList = input.getAttribute('data-combobox-style') === 'list';
+      this.searched = this.columns && isList ? this.rows.map(otherCells) : null;
+    },
+
+    /**
      * Narrows the list to what has been typed and highlights the first.
+     *
+     * Entries whose text matches come before those matching on another column.
      */
     onInput: function onInput() {
       const lower = this.input.value.trim().toLowerCase();
 
-      function startsWithTyped(option) {
-        return option.toLowerCase().indexOf(lower) === 0;
+      const searched = this.searched;
+      const byText = [];
+      const byCell = [];
+
+      function startsWithTyped(text) {
+        return text.toLowerCase().indexOf(lower) === 0;
       }
 
-      const shown = this.options.filter(startsWithTyped);
+      function sort(option, i) {
+        if (startsWithTyped(option)) {
+          byText.push(i);
+        }
+        else if (searched && searched[i].some(startsWithTyped)) {
+          byCell.push(i);
+        }
+      }
+
+      this.options.forEach(sort);
+      const shown = byText.concat(byCell);
       if (lower === '' || !shown.length) {
         this.close();
         return;
@@ -356,35 +519,126 @@
      */
     openAll: function openAll() {
       const current = this.options.indexOf(this.input.value);
-      this.open(this.options.slice(), current >= 0 ? current : 0);
+      this.open(Array.from(this.options.keys()), current >= 0 ? current : 0);
     },
 
     /**
      * Shows a set of options with one highlighted.
      *
-     * @param {string[]} shown
-     *   The options to list.
+     * @param {number[]} shown
+     *   Indexes into this.options of the entries to list.
      * @param {number} active
      *   The index to highlight.
      */
     open: function open(shown, active) {
+      const box = this;
       const listbox = this.listbox;
 
-      function addItem(label, i) {
+      function addItem(optionIndex, i) {
         const item = document.createElement('li');
         item.id = listbox.id + '-' + i;
         item.setAttribute('role', 'option');
         item.setAttribute('data-index', i);
-        item.textContent = label;
+        if (box.columns) {
+          box.addCells(item, box.rows[optionIndex]);
+          item.setAttribute('aria-label', box.rows[optionIndex].filter(Boolean).join(', '));
+        }
+        else {
+          item.textContent = box.options[optionIndex];
+        }
         listbox.appendChild(item);
+        box.items.push(item);
       }
 
       this.shown = shown;
+      this.items = [];
       listbox.innerHTML = '';
+      if (this.columns) {
+        this.addHeadings();
+      }
       shown.forEach(addItem);
       this.listbox.hidden = !shown.length;
+      this.popup.hidden = !shown.length;
+      // No grip on a list that already fits, unless it has been resized.
+      this.grip.hidden = !this.resized && listbox.scrollHeight <= listbox.clientHeight;
+      this.keepOnScreen();
       this.input.setAttribute('aria-expanded', shown.length ? 'true' : 'false');
       this.highlight(shown.length ? active : -1);
+    },
+
+    /**
+     * Fills one row with its columns.
+     *
+     * @param {HTMLElement} row
+     *   The row's element.
+     * @param {string[]} cells
+     *   The text of each column.
+     */
+    addCells: function addCells(row, cells) {
+      for (let i = 0; i < this.columnCount(); i++) {
+        const cell = document.createElement('span');
+        cell.className = 'combobox-cell';
+        if (this.columns[i] && this.columns[i].align) {
+          cell.classList.add('combobox-cell-' + this.columns[i].align);
+        }
+        cell.textContent = cells[i] || '';
+        row.appendChild(cell);
+      }
+    },
+
+    /**
+     * Sets the column widths and adds the heading row, if there are headings.
+     *
+     * Screen readers read each row as one entry, so the headings are only for
+     * the eye.
+     */
+    addHeadings: function addHeadings() {
+      const widths = [];
+      const headings = [];
+      for (let i = 0; i < this.columnCount(); i++) {
+        const column = this.columns[i] || {};
+        widths.push(column.width || 'auto');
+        headings.push(column.label || '');
+      }
+      this.listbox.classList.add('combobox-columns');
+      this.listbox.style.gridTemplateColumns = widths.join(' ');
+      if (headings.some(Boolean)) {
+        const row = document.createElement('li');
+        row.className = 'combobox-headings';
+        row.setAttribute('role', 'presentation');
+        row.setAttribute('aria-hidden', 'true');
+        this.addCells(row, headings);
+        this.listbox.classList.add('combobox-has-headings');
+        this.listbox.appendChild(row);
+      }
+    },
+
+    /**
+     * Returns the number of columns in the widest row.
+     *
+     * @return {number}
+     *   The number of columns.
+     */
+    columnCount: function columnCount() {
+      if (!this.count) {
+        this.count = 1;
+        for (let i = 0; i < this.rows.length; i++) {
+          this.count = Math.max(this.count, this.rows[i].length);
+        }
+      }
+      return this.count;
+    },
+
+    /**
+     * Moves the popup left where it would run off the side of the page.
+     */
+    keepOnScreen: function keepOnScreen() {
+      this.popup.style.left = '';
+      const place = this.popup.getBoundingClientRect();
+      const over = place.right - document.documentElement.clientWidth;
+      if (over > 0) {
+        this.popup.style.left = -Math.min(over, Math.max(place.left, 0)) + 'px';
+      }
     },
 
     /**
@@ -392,6 +646,7 @@
      */
     close: function close() {
       this.listbox.hidden = true;
+      this.popup.hidden = true;
       this.input.setAttribute('aria-expanded', 'false');
       this.input.removeAttribute('aria-activedescendant');
       this.active = -1;
@@ -404,7 +659,7 @@
      *   Index into the shown options, or -1 for none.
      */
     highlight: function highlight(index) {
-      const items = this.listbox.children;
+      const items = this.items;
       for (let i = 0; i < items.length; i++) {
         const on = i === index;
         items[i].classList.toggle('is-active', on);
@@ -430,7 +685,7 @@
       if (index < 0 || index >= this.shown.length) {
         return;
       }
-      this.setValue(this.shown[index]);
+      this.setValue(this.options[this.shown[index]]);
       this.close();
     },
 
@@ -445,7 +700,7 @@
       if (typed === '') {
         return;
       }
-      const match = Backdrop.combobox.uniqueOption(this.options, typed);
+      const match = Backdrop.combobox.uniqueOption(this.options, typed, this.searched);
       if (match !== null) {
         this.setValue(match);
       }
@@ -467,6 +722,7 @@
         this.announced = value;
         $(this.input).trigger('change');
       }
+      $(this.input).trigger('combobox:text');
     }
   };
 
